@@ -89,9 +89,12 @@ upsert_env_var() {
 parse_ghcr_prefix_from_url() {
   local remote_url="${1:-}"
   local path=""
+  remote_url="${remote_url%$'\r'}"
+  remote_url="${remote_url%/}"
+  remote_url="${remote_url%.git}"
   [[ -n "$remote_url" ]] || return 0
 
-  if [[ "$remote_url" =~ github\.com[:/]([^/]+/[^/.]+)(\.git)?$ ]]; then
+  if [[ "$remote_url" =~ github\.com[:/]([^/]+/[^/]+)$ ]]; then
     path="${BASH_REMATCH[1]}"
     path="$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')"
     printf 'ghcr.io/%s' "$path"
@@ -359,10 +362,10 @@ main() {
   }
 
   echo "[3/9] Memvalidasi konfigurasi Compose production..."
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" config --quiet
+  docker compose --env-file .env -f docker-compose.prod.yml config --quiet
 
   echo "[4/9] Mengunduh image GHCR sebelum menghentikan layanan..."
-  if ! docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" pull backend scheduler frontend; then
+  if ! docker compose --env-file .env -f docker-compose.prod.yml pull backend scheduler frontend; then
     local ghcr_prefix ghcr_user
     ghcr_prefix="$(read_env_var GHCR_IMAGE_PREFIX)"
     ghcr_user="${GHCR_USER_OVERRIDE:-$(extract_ghcr_user_from_prefix "$ghcr_prefix")}"
@@ -377,7 +380,7 @@ main() {
         docker login ghcr.io
       fi
       echo "Mencoba ulang pull image GHCR..."
-      if ! docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" pull backend scheduler frontend; then
+      if ! docker compose --env-file .env -f docker-compose.prod.yml pull backend scheduler frontend; then
         echo "Error: Pull image GHCR masih gagal setelah login. Periksa PAT (scope read:packages) atau akses package." >&2
         exit 1
       fi
@@ -416,20 +419,20 @@ main() {
   fi
 
   echo "[6/9] Menghentikan service aplikasi sebelum migrasi..."
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" stop scheduler frontend backend >/dev/null 2>&1 || true
+  docker compose --env-file .env -f docker-compose.prod.yml stop scheduler frontend backend >/dev/null 2>&1 || true
   docker stop perf-app-scheduler perf-app-frontend perf-app-backend >/dev/null 2>&1 || true
 
   echo "[7/9] Menyalakan DB dan menjalankan php artisan migrate --force..."
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --wait db
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" run --rm --no-deps backend php artisan migrate --force
+  docker compose --env-file .env -f docker-compose.prod.yml up -d --wait db
+  docker compose --env-file .env -f docker-compose.prod.yml run --rm --no-deps backend php artisan migrate --force
 
   echo "[8/9] Menyalakan backend, menjalankan backup:sync, lalu menyalakan frontend & scheduler..."
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --no-deps --wait backend
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" exec -T backend php artisan backup:sync
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --no-deps frontend scheduler
+  docker compose --env-file .env -f docker-compose.prod.yml up -d --no-deps --wait backend
+  docker compose --env-file .env -f docker-compose.prod.yml exec -T backend php artisan backup:sync
+  docker compose --env-file .env -f docker-compose.prod.yml up -d --no-deps frontend scheduler
 
   echo "[9/9] Status akhir container:"
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps
+  docker compose --env-file .env -f docker-compose.prod.yml ps
 
   cat <<'EOF'
 
