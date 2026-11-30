@@ -3,6 +3,7 @@ import type { FormEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { CalendarDays, Check, ChevronRight, Edit3, LoaderCircle, Plus, Search, ShoppingBasket, UserRound, X } from 'lucide-react';
 import MobileLayout from './MobileLayout';
+import ReportPeriodPicker from '../general/ReportPeriodPicker';
 import SearchableCrewSelect from '../general/SearchableCrewSelect';
 import useModalTransition from '../utils/useModalTransition';
 import {
@@ -194,7 +195,18 @@ export default function MobileSupervisorCashier({ onBack, onSelect }: {
                 <form onSubmit={submitCampaign} className="space-y-4">
                     <label className="block"><span className="mb-2 block text-xs font-bold text-gray-500">PLU Produk</span><input required value={campaignForm.plu} onChange={(event) => setCampaignForm((current) => ({ ...current, plu: event.target.value }))} className="w-full rounded-2xl border border-gray-200 px-4 py-3 text-sm outline-none focus:border-blue-500" /></label>
                     <label className="block"><span className="mb-2 block text-xs font-bold text-gray-500">Nama Produk</span><textarea required rows={3} value={campaignForm.product_name} onChange={(event) => setCampaignForm((current) => ({ ...current, product_name: event.target.value }))} className="w-full resize-none rounded-2xl border border-gray-200 px-4 py-3 text-sm outline-none focus:border-blue-500" /></label>
-                    <div className="grid grid-cols-2 gap-3"><label><span className="mb-2 block text-xs font-bold text-gray-500">Mulai</span><input required type="date" value={campaignForm.start_date} onChange={(event) => setCampaignForm((current) => ({ ...current, start_date: event.target.value, end_date: current.end_date < event.target.value ? event.target.value : current.end_date }))} className="w-full rounded-2xl border border-gray-200 px-3 py-3 text-xs outline-none focus:border-blue-500" /></label><label><span className="mb-2 block text-xs font-bold text-gray-500">Selesai</span><input required type="date" min={campaignForm.start_date} value={campaignForm.end_date} onChange={(event) => setCampaignForm((current) => ({ ...current, end_date: event.target.value }))} className="w-full rounded-2xl border border-gray-200 px-3 py-3 text-xs outline-none focus:border-blue-500" /></label></div>
+                    <div>
+                        <span className="mb-2 block text-xs font-bold text-gray-500">Periode Campaign</span>
+                        <ReportPeriodPicker
+                            key={editingCampaign?.id ?? 'new'}
+                            mode="daily"
+                            start={campaignForm.start_date}
+                            end={campaignForm.end_date}
+                            onChange={(start_date, end_date) => setCampaignForm((current) => ({ ...current, start_date, end_date }))}
+                            accent="blue"
+                            inline
+                        />
+                    </div>
                     <label className="flex items-center justify-between rounded-2xl border border-gray-200 px-4 py-3 text-sm font-bold text-gray-600"><span>Campaign aktif</span><input type="checkbox" checked={campaignForm.is_active} onChange={(event) => setCampaignForm((current) => ({ ...current, is_active: event.target.checked }))} className="h-5 w-5 accent-blue-600" /></label>
                     <button disabled={saving} className="flex w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 py-3.5 text-sm font-black text-white disabled:opacity-50">{saving && <LoaderCircle size={16} className="animate-spin" />}{saving ? 'Menyimpan...' : editingCampaign ? 'Simpan Perubahan' : 'Buat Campaign'}</button>
                 </form>

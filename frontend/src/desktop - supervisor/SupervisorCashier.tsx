@@ -17,6 +17,7 @@ import {
     type PushSellingCampaignDetail,
     type PushSellingCampaignInput,
 } from '../utils/cashier';
+import ReportPeriodPicker from '../general/ReportPeriodPicker';
 import SearchableCrewSelect from '../general/SearchableCrewSelect';
 
 const today = () => {
@@ -194,7 +195,17 @@ export default function SupervisorCashier() {
                             <p className="text-xs font-black text-gray-700">{editingCampaign ? 'Edit Campaign' : 'Campaign Baru'}</p>
                             <input required value={campaignForm.plu} onChange={(event) => setCampaignForm((current) => ({ ...current, plu: event.target.value }))} placeholder="PLU produk" className="w-full rounded-xl border border-gray-200 bg-white px-3 py-3 text-sm outline-none focus:border-primary" />
                             <textarea required rows={2} value={campaignForm.product_name} onChange={(event) => setCampaignForm((current) => ({ ...current, product_name: event.target.value }))} placeholder="Nama produk" className="w-full resize-none rounded-xl border border-gray-200 bg-white px-3 py-3 text-sm outline-none focus:border-primary" />
-                            <div className="grid grid-cols-2 gap-2"><label><span className="mb-1 block text-[10px] font-bold text-gray-400">Mulai</span><input required type="date" value={campaignForm.start_date} onChange={(event) => setCampaignForm((current) => ({ ...current, start_date: event.target.value, end_date: current.end_date < event.target.value ? event.target.value : current.end_date }))} className="w-full rounded-xl border border-gray-200 bg-white px-2 py-3 text-xs outline-none focus:border-primary" /></label><label><span className="mb-1 block text-[10px] font-bold text-gray-400">Selesai</span><input required type="date" min={campaignForm.start_date} value={campaignForm.end_date} onChange={(event) => setCampaignForm((current) => ({ ...current, end_date: event.target.value }))} className="w-full rounded-xl border border-gray-200 bg-white px-2 py-3 text-xs outline-none focus:border-primary" /></label></div>
+                            <div>
+                                <span className="mb-1.5 block text-[10px] font-bold uppercase tracking-wide text-gray-400">Periode Campaign</span>
+                                <ReportPeriodPicker
+                                    key={editingCampaign?.id ?? 'new'}
+                                    mode="daily"
+                                    start={campaignForm.start_date}
+                                    end={campaignForm.end_date}
+                                    onChange={(start_date, end_date) => setCampaignForm((current) => ({ ...current, start_date, end_date }))}
+                                    inline
+                                />
+                            </div>
                             <label className="flex items-center justify-between rounded-xl border border-gray-200 bg-white px-3 py-3 text-sm font-semibold text-gray-600"><span>Campaign aktif</span><input type="checkbox" checked={campaignForm.is_active} onChange={(event) => setCampaignForm((current) => ({ ...current, is_active: event.target.checked }))} className="h-4 w-4 accent-primary" /></label>
                             <button disabled={campaignSaving} className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary py-3 text-sm font-black text-white disabled:opacity-50">{campaignSaving && <LoaderCircle size={16} className="animate-spin" />}{campaignSaving ? 'Menyimpan...' : editingCampaign ? 'Simpan Perubahan' : 'Buat Campaign'}</button>
                         </form>

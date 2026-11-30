@@ -10,6 +10,7 @@ PREPARE_ENV_ONLY=false
 SKIP_BACKUP=false
 FORCE_ENV=false
 PREFIX_OVERRIDE=""
+GHCR_USER_OVERRIDE=""
 
 DETECTED_PROJECT=""
 DETECTED_DB_MOUNT_TYPE=""
@@ -22,13 +23,14 @@ DETECTED_TAG="production"
 usage() {
   cat <<'EOF'
 Penggunaan:
-  ./initial-setup-prod.sh                   Auto-isi .env dari container lama, backup DB, pull image GHCR, migrasi, backup:sync, lalu nyalakan stack.
-  ./initial-setup-prod.sh --inspect         Tampilkan nilai terdeteksi tanpa mengubah .env atau container (read-only).
-  ./initial-setup-prod.sh --prepare-env     Deteksi dan isi otomatis variabel GHCR yang masih kosong/placeholder ke .env, lalu berhenti.
-  ./initial-setup-prod.sh --prefix <prefix> Isi GHCR_IMAGE_PREFIX secara eksplisit (berguna jika folder deploy bukan git repo).
-  ./initial-setup-prod.sh --force-env       Timpa nilai variabel GHCR di .env walaupun sudah terisi.
-  ./initial-setup-prod.sh --skip-backup     Lewati pg_dump otomatis (hanya jika backup terverifikasi sudah dibuat manual).
-  ./initial-setup-prod.sh -h | --help       Tampilkan bantuan ini.
+  ./initial-setup-prod.sh                      Auto-isi .env dari container lama, backup DB, pull image GHCR (minta login interaktif bila belum), migrasi, backup:sync, lalu nyalakan stack.
+  ./initial-setup-prod.sh --inspect            Tampilkan nilai terdeteksi tanpa mengubah .env atau container (read-only).
+  ./initial-setup-prod.sh --prepare-env        Deteksi dan isi otomatis variabel GHCR yang masih kosong/placeholder ke .env, lalu berhenti.
+  ./initial-setup-prod.sh --prefix <prefix>    Isi GHCR_IMAGE_PREFIX secara eksplisit (berguna jika folder deploy bukan git repo).
+  ./initial-setup-prod.sh --ghcr-user <user>   Username GitHub untuk prompt docker login ghcr.io (default: owner dari GHCR_IMAGE_PREFIX).
+  ./initial-setup-prod.sh --force-env          Timpa nilai variabel GHCR di .env walaupun sudah terisi.
+  ./initial-setup-prod.sh --skip-backup        Lewati pg_dump otomatis (hanya jika backup terverifikasi sudah dibuat manual).
+  ./initial-setup-prod.sh -h | --help          Tampilkan bantuan ini.
 EOF
 }
 
@@ -93,6 +95,13 @@ parse_ghcr_prefix_from_url() {
     path="${BASH_REMATCH[1]}"
     path="$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')"
     printf 'ghcr.io/%s' "$path"
+  fi
+}
+
+extract_ghcr_user_from_prefix() {
+  local prefix="${1:-}"
+  if [[ "$prefix" =~ ^ghcr\.io/([^/]+)/ ]]; then
+    printf '%s' "${BASH_REMATCH[1]}"
   fi
 }
 
@@ -267,6 +276,11 @@ main() {
         PREFIX_OVERRIDE="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
         shift 2
         ;;
+      --ghcr-user)
+        [[ $# -ge 2 && -n "$2" ]] || { echo "Error: --ghcr-user membutuhkan username GitHub." >&2; exit 1; }
+        GHCR_USER_OVERRIDE="$2"
+        shift 2
+        ;;
       -h|--help)
         usage
         exit 0
@@ -349,8 +363,28 @@ main() {
 
   echo "[4/9] Mengunduh image GHCR sebelum menghentikan layanan..."
   if ! docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" pull backend scheduler frontend; then
-    echo "Error: Gagal pull image GHCR. Pastikan sudah menjalankan: docker login ghcr.io -u <github-username> dengan PAT scope read:packages." >&2
-    exit 1
+    local ghcr_prefix ghcr_user
+    ghcr_prefix="$(read_env_var GHCR_IMAGE_PREFIX)"
+    ghcr_user="${GHCR_USER_OVERRIDE:-$(extract_ghcr_user_from_prefix "$ghcr_prefix")}"
+
+    if [[ -t 0 ]]; then
+      echo ""
+      echo "Pull GHCR gagal (belum login ke ghcr.io atau PAT expired/invalid)."
+      echo "Silakan login — masukkan GitHub PAT (scope read:packages) saat diminta Password:"
+      if [[ -n "$ghcr_user" ]]; then
+        docker login ghcr.io -u "$ghcr_user"
+      else
+        docker login ghcr.io
+      fi
+      echo "Mencoba ulang pull image GHCR..."
+      if ! docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" pull backend scheduler frontend; then
+        echo "Error: Pull image GHCR masih gagal setelah login. Periksa PAT (scope read:packages) atau akses package." >&2
+        exit 1
+      fi
+    else
+      echo "Error: Gagal pull image GHCR pada shell non-interaktif. Jalankan dulu: docker login ghcr.io -u ${ghcr_user:-<github-username>}" >&2
+      exit 1
+    fi
   fi
 
   if [[ "$SKIP_BACKUP" == false ]]; then
