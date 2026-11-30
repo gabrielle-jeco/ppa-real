@@ -94,36 +94,36 @@ if [[ -n "$TAG_OVERRIDE" ]]; then
   echo "Menggunakan IMAGE_TAG=$IMAGE_TAG (catatan: rollback image tidak membatalkan migrasi database)."
 fi
 
-docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" config --quiet
+docker compose --env-file .env -f docker-compose.prod.yml config --quiet
 
 if [[ "$FRONTEND_ONLY" == true ]]; then
   echo "[1/2] Mengunduh image frontend..."
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" pull frontend
+  docker compose --env-file .env -f docker-compose.prod.yml pull frontend
   echo "[2/2] Memperbarui container frontend..."
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --no-deps frontend
+  docker compose --env-file .env -f docker-compose.prod.yml up -d --no-deps frontend
 elif [[ "$SKIP_MIGRATE" == true ]]; then
   echo "[1/3] Mengunduh image backend, scheduler, dan frontend..."
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" pull backend scheduler frontend
+  docker compose --env-file .env -f docker-compose.prod.yml pull backend scheduler frontend
   echo "[2/3] Memastikan DB sehat dan memperbarui backend..."
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --wait db
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --no-deps --wait backend
+  docker compose --env-file .env -f docker-compose.prod.yml up -d --wait db
+  docker compose --env-file .env -f docker-compose.prod.yml up -d --no-deps --wait backend
   echo "[3/3] Memperbarui frontend dan scheduler..."
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --no-deps frontend scheduler
+  docker compose --env-file .env -f docker-compose.prod.yml up -d --no-deps frontend scheduler
 else
   echo "[1/5] Mengunduh image terbaru (tanpa menghentikan layanan)..."
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" pull backend scheduler frontend
+  docker compose --env-file .env -f docker-compose.prod.yml pull backend scheduler frontend
   echo "[2/5] Menghentikan sementara scheduler, frontend, dan backend..."
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" stop scheduler frontend backend
+  docker compose --env-file .env -f docker-compose.prod.yml stop scheduler frontend backend
   echo "[3/5] Menjalankan migrasi database..."
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --wait db
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" run --rm --no-deps backend php artisan migrate --force
+  docker compose --env-file .env -f docker-compose.prod.yml up -d --wait db
+  docker compose --env-file .env -f docker-compose.prod.yml run --rm --no-deps backend php artisan migrate --force
   echo "[4/5] Menyalakan kembali backend..."
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --no-deps --wait backend
+  docker compose --env-file .env -f docker-compose.prod.yml up -d --no-deps --wait backend
   echo "[5/5] Menyalakan kembali frontend dan scheduler..."
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --no-deps frontend scheduler
+  docker compose --env-file .env -f docker-compose.prod.yml up -d --no-deps frontend scheduler
 fi
 
 echo "=== Status Container ==="
-docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps
+docker compose --env-file .env -f docker-compose.prod.yml ps
 echo "=== Log Terbaru (25 baris) ==="
-docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" logs --tail=25 backend scheduler frontend
+docker compose --env-file .env -f docker-compose.prod.yml logs --tail=25 backend scheduler frontend
