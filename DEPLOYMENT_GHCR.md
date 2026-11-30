@@ -47,8 +47,13 @@ repository variables baru memengaruhi image hasil build berikutnya.
 
 ## Script Otomatis (Rekomendasi untuk Operator Server)
 
-Repository menyediakan dua script helper untuk meminimalkan langkah manual:
+Repository menyediakan tiga script helper untuk meminimalkan langkah manual:
 
+- **`fresh-setup-prod.sh`** (dipakai 1× untuk **fresh Git clone / mesin baru** yang belum pernah menjalankan container app sebelumnya; otomatis menyiapkan `.env` dari `.env.example`, mengisi `APP_KEY` & `DB_PASSWORD` acak serta variabel GHCR/volume/storage bila masih kosong, membuat direktori storage & volume Docker eksternal, login GHCR interaktif bila perlu, `migrate --force`, `backup:sync`, lalu menyalakan seluruh container):
+  ```bash
+  ./fresh-setup-prod.sh
+  ```
+  Opsi tambahan: `--seed` (jalankan `db:seed --force` setelah migrasi, cocok untuk uji coba lokal), `--prefix ghcr.io/<owner>/<repo>`, `--project <nama>`, `--ghcr-user <username>`. Di Windows Git Bash, awali dengan `MSYS_NO_PATHCONV=1 ./fresh-setup-prod.sh`.
 - **`initial-setup-prod.sh`** (dipakai 1× saat perpindahan awal dari Compose lama ke GHCR; otomatis mendeteksi dan mengisi variabel GHCR ke `.env`, mem-backup `.env`, meminta `docker login ghcr.io` secara interaktif bila pull gagal karena belum login, mem-backup `pg_dump`, migrasi, `backup:sync`, lalu menyalakan seluruh container):
   ```bash
   ./initial-setup-prod.sh
