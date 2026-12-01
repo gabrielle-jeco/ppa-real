@@ -421,6 +421,7 @@ main() {
   echo "[6/9] Menghentikan service aplikasi sebelum migrasi..."
   docker compose --env-file .env -f docker-compose.prod.yml stop scheduler frontend backend >/dev/null 2>&1 || true
   docker stop perf-app-scheduler perf-app-frontend perf-app-backend >/dev/null 2>&1 || true
+  docker rm -f perf-app-scheduler perf-app-frontend perf-app-backend >/dev/null 2>&1 || true
 
   echo "[7/9] Menyalakan DB dan menjalankan php artisan migrate --force..."
   docker compose --env-file .env -f docker-compose.prod.yml up -d --wait db
@@ -438,7 +439,7 @@ main() {
 
 Initial setup production selesai.
 Silakan verifikasi login, laporan, upload/download evidence lama dan baru, serta log scheduler:
-  docker compose -f docker-compose.prod.yml logs --tail=50 backend scheduler frontend
+  docker compose --env-file .env -f docker-compose.prod.yml logs --tail=50 backend scheduler frontend
 EOF
 }
 

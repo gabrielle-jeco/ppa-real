@@ -379,7 +379,15 @@ main() {
 
   prepare_fresh_env
 
-  local storage_public="$SCRIPT_DIR/backend/storage/app/public"
+  local storage_path storage_public
+  storage_path="$(read_env_var LARAVEL_STORAGE_PATH)"
+  [[ -n "$storage_path" ]] || die "LARAVEL_STORAGE_PATH kosong di .env."
+  storage_path="${storage_path%/}"
+  storage_path="${storage_path%\\}"
+  storage_public="${storage_path}/app/public"
+  if command -v cygpath >/dev/null 2>&1 && [[ "$storage_public" =~ ^([A-Za-z]:|\\) || "$storage_public" == *\\* ]]; then
+    storage_public="$(cygpath -u "$storage_public")"
+  fi
   mkdir -p "$storage_public"
   log "Direktori storage siap: $storage_public"
 
