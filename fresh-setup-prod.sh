@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Bootstrap stack produksi GHCR dari fresh Git clone / host baru.
+# Bootstrap stack produksi dari fresh Git clone / host baru memakai GitLab Package Registry.
 # Jalankan di folder root repository: ./fresh-setup-prod.sh
 # Di Windows Git Bash: MSYS_NO_PATHCONV=1 ./fresh-setup-prod.sh
 
@@ -10,9 +10,13 @@ COMPOSE_FILE="$SCRIPT_DIR/docker-compose.prod.yml"
 ENV_FILE="$SCRIPT_DIR/.env"
 ENV_EXAMPLE_FILE="$SCRIPT_DIR/.env.example"
 
+# shellcheck source=scripts/lib-package-registry.sh
+source "$SCRIPT_DIR/scripts/lib-package-registry.sh"
+
 RUN_SEED=false
 CLI_PREFIX=""
-CLI_GHCR_USER=""
+CLI_GITLAB_URL=""
+CLI_PROJECT_PATH=""
 CLI_PROJECT=""
 
 log() {
@@ -33,13 +37,14 @@ usage() {
 Pemakaian: ./fresh-setup-prod.sh [opsi]
 
 Menyiapkan environment (.env), volume database eksternal, direktori storage,
-pull image GHCR, migrasi awal, backup:sync, dan menyalakan seluruh container
-untuk fresh clone atau mesin baru.
+mengambil image dari GitLab Package Registry, migrasi awal, backup:sync,
+dan menyalakan seluruh container untuk fresh clone atau mesin baru.
 
 Opsi:
   --seed                    Jalankan php artisan db:seed --force setelah migrasi
-  --prefix <ghcr.io/o/r>    Tentukan GHCR_IMAGE_PREFIX manual bila .env masih kosong
-  --ghcr-user <username>    Username login GHCR bila berbeda dari owner prefix
+  --prefix <nama>           Tentukan IMAGE_PREFIX manual bila .env masih kosong (default: yodaily)
+  --gitlab-url <url>        Tentukan GITLAB_URL manual (default: deteksi git remote / http://git.yogya.com)
+  --project-path <path>     Tentukan GITLAB_PROJECT_PATH manual (contoh: jeco/ppa-ceklis)
   --project <name>          Tentukan COMPOSE_PROJECT_NAME default bila .env masih kosong
   -h, --help                Tampilkan bantuan ini
 
@@ -56,13 +61,18 @@ parse_args() {
         shift
         ;;
       --prefix)
-        [[ $# -ge 2 ]] || die "--prefix membutuhkan argumen, misalnya ghcr.io/owner/repo"
-        CLI_PREFIX="$2"
+        [[ $# -ge 2 ]] || die "--prefix membutuhkan argumen, misalnya yodaily"
+        CLI_PREFIX="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
         shift 2
         ;;
-      --ghcr-user)
-        [[ $# -ge 2 ]] || die "--ghcr-user membutuhkan argumen username GitHub"
-        CLI_GHCR_USER="$2"
+      --gitlab-url)
+        [[ $# -ge 2 ]] || die "--gitlab-url membutuhkan argumen URL"
+        CLI_GITLAB_URL="${2%/}"
+        shift 2
+        ;;
+      --project-path)
+        [[ $# -ge 2 ]] || die "--project-path membutuhkan argumen path project GitLab"
+        CLI_PROJECT_PATH="$2"
         shift 2
         ;;
       --project)
@@ -81,75 +91,6 @@ parse_args() {
   done
 }
 
-read_env_var() {
-  local key="$1"
-  local line value
-  [[ -f "$ENV_FILE" ]] || return 0
-  line="$(grep -E "^[[:space:]]*(export[[:space:]]+)?${key}=" "$ENV_FILE" | tail -n 1 || true)"
-  [[ -n "$line" ]] || return 0
-  value="${line#*=}"
-  value="${value%$'\r'}"
-  if [[ "$value" =~ ^\"(.*)\"$ ]]; then
-    value="${BASH_REMATCH[1]}"
-  elif [[ "$value" =~ ^\'(.*)\'$ ]]; then
-    value="${BASH_REMATCH[1]}"
-  fi
-  printf '%s' "$value"
-}
-
-upsert_env_var() {
-  local key="$1"
-  local value="$2"
-  local tmp_file line replaced=false
-
-  umask 077
-  tmp_file="$(mktemp "${ENV_FILE}.tmp.XXXXXX")"
-  chmod 600 "$tmp_file"
-
-  if [[ -f "$ENV_FILE" ]]; then
-    while IFS= read -r line || [[ -n "$line" ]]; do
-      local clean_line="${line%$'\r'}"
-      if [[ "$clean_line" =~ ^[[:space:]]*(export[[:space:]]+)?${key}= ]]; then
-        if [[ "$replaced" == false ]]; then
-          printf '%s=%s\n' "$key" "$value" >> "$tmp_file"
-          replaced=true
-        fi
-      else
-        printf '%s\n' "$clean_line" >> "$tmp_file"
-      fi
-    done < "$ENV_FILE"
-  fi
-
-  if [[ "$replaced" == false ]]; then
-    printf '%s=%s\n' "$key" "$value" >> "$tmp_file"
-  fi
-
-  mv -f "$tmp_file" "$ENV_FILE"
-  chmod 600 "$ENV_FILE"
-}
-
-parse_ghcr_prefix_from_url() {
-  local remote_url="${1:-}"
-  local path=""
-  remote_url="${remote_url%$'\r'}"
-  remote_url="${remote_url%/}"
-  remote_url="${remote_url%.git}"
-  [[ -n "$remote_url" ]] || return 0
-
-  if [[ "$remote_url" =~ github\.com[:/]([^/]+/[^/]+)$ ]]; then
-    path="${BASH_REMATCH[1]}"
-    path="$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')"
-    printf 'ghcr.io/%s' "$path"
-  fi
-}
-
-extract_ghcr_user_from_prefix() {
-  local prefix="${1:-}"
-  if [[ "$prefix" =~ ^ghcr\.io/([^/]+)/ ]]; then
-    printf '%s' "${BASH_REMATCH[1]}"
-  fi
-}
-
 sanitize_compose_project_name() {
   local raw="${1:-}"
   local cleaned
@@ -162,11 +103,7 @@ sanitize_compose_project_name() {
 
 resolve_host_storage_path() {
   local target="$SCRIPT_DIR/backend/storage"
-  if command -v cygpath >/dev/null 2>&1; then
-    cygpath -m "$target"
-  else
-    printf '%s' "$target"
-  fi
+  to_native_path "$target"
 }
 
 generate_app_key() {
@@ -199,25 +136,14 @@ generate_db_password() {
   printf '%s' "$hex"
 }
 
-resolve_ghcr_prefix_for_fresh_env() {
-  local candidate=""
-  if [[ -n "$CLI_PREFIX" ]]; then
-    candidate="$(printf '%s' "$CLI_PREFIX" | tr '[:upper:]' '[:lower:]')"
-    candidate="${candidate%/}"
-    if [[ ! "$candidate" =~ ^ghcr\.io/[^/]+/[^/]+$ ]]; then
-      die "Format --prefix tidak valid: '$CLI_PREFIX'. Harus berbentuk ghcr.io/<owner>/<repo>."
-    fi
-    printf '%s' "$candidate"
-    return 0
-  fi
-
+detect_gitlab_metadata() {
+  PARSED_GITLAB_URL=""
+  PARSED_GITLAB_PROJECT_PATH=""
   if command -v git >/dev/null 2>&1 && git -C "$SCRIPT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    local remote_url
-    remote_url="$(git -C "$SCRIPT_DIR" remote get-url origin 2>/dev/null || true)"
-    candidate="$(parse_ghcr_prefix_from_url "$remote_url")"
+    local remote_url=""
+    remote_url="$(git -C "$SCRIPT_DIR" remote get-url gitlab 2>/dev/null || git -C "$SCRIPT_DIR" remote get-url origin 2>/dev/null || true)"
+    parse_gitlab_remote_url "$remote_url"
   fi
-
-  printf '%s' "$candidate"
 }
 
 prepare_fresh_env() {
@@ -248,7 +174,10 @@ prepare_fresh_env() {
     fi
   }
 
-  local app_key db_database db_username db_password compose_project db_volume storage_path ghcr_prefix image_tag
+  detect_gitlab_metadata
+
+  local app_key db_database db_username db_password compose_project db_volume storage_path
+  local image_prefix image_tag gitlab_url project_path package_name
 
   app_key="$(read_env_var APP_KEY)"
   if [[ -z "$app_key" ]]; then
@@ -310,13 +239,12 @@ prepare_fresh_env() {
     log "Set LARAVEL_STORAGE_PATH=$storage_path"
   fi
 
-  ghcr_prefix="$(read_env_var GHCR_IMAGE_PREFIX)"
-  if [[ -z "$ghcr_prefix" ]]; then
+  image_prefix="$(read_env_var IMAGE_PREFIX)"
+  if [[ -z "$image_prefix" ]]; then
     ensure_backup_if_needed
-    ghcr_prefix="$(resolve_ghcr_prefix_for_fresh_env)"
-    [[ -n "$ghcr_prefix" ]] || die "Gagal mendeteksi GHCR_IMAGE_PREFIX dari git remote origin. Jalankan ulang dengan --prefix ghcr.io/<owner>/<repo>."
-    upsert_env_var GHCR_IMAGE_PREFIX "$ghcr_prefix"
-    log "Set GHCR_IMAGE_PREFIX=$ghcr_prefix"
+    image_prefix="${CLI_PREFIX:-yodaily}"
+    upsert_env_var IMAGE_PREFIX "$image_prefix"
+    log "Set IMAGE_PREFIX=$image_prefix"
   fi
 
   image_tag="$(read_env_var IMAGE_TAG)"
@@ -326,40 +254,30 @@ prepare_fresh_env() {
     upsert_env_var IMAGE_TAG "$image_tag"
     log "Set IMAGE_TAG=$image_tag"
   fi
-}
 
-pull_ghcr_images_with_login_fallback() {
-  local ghcr_prefix ghcr_user
-  ghcr_prefix="$(read_env_var GHCR_IMAGE_PREFIX)"
-  ghcr_user="$CLI_GHCR_USER"
-  if [[ -z "$ghcr_user" ]]; then
-    ghcr_user="$(extract_ghcr_user_from_prefix "$ghcr_prefix")"
+  gitlab_url="$(read_env_var GITLAB_URL)"
+  if [[ -z "$gitlab_url" ]]; then
+    ensure_backup_if_needed
+    gitlab_url="${CLI_GITLAB_URL:-${PARSED_GITLAB_URL:-http://git.yogya.com}}"
+    upsert_env_var GITLAB_URL "$gitlab_url"
+    log "Set GITLAB_URL=$gitlab_url"
   fi
 
-  log "Menarik image GHCR (backend, scheduler, frontend)..."
-  if docker compose --env-file .env -f docker-compose.prod.yml pull backend scheduler frontend; then
-    return 0
+  project_path="$(read_env_var GITLAB_PROJECT_PATH)"
+  if [[ -z "$project_path" ]]; then
+    ensure_backup_if_needed
+    project_path="${CLI_PROJECT_PATH:-${PARSED_GITLAB_PROJECT_PATH:-jeco/ppa-ceklis}}"
+    upsert_env_var GITLAB_PROJECT_PATH "$project_path"
+    log "Set GITLAB_PROJECT_PATH=$project_path"
   fi
 
-  if [[ ! -t 0 ]]; then
-    die "Gagal pull image dari GHCR dan terminal tidak interaktif. Jalankan 'docker login ghcr.io' terlebih dahulu lalu ulangi ./fresh-setup-prod.sh."
+  package_name="$(read_env_var GITLAB_PACKAGE_NAME)"
+  if [[ -z "$package_name" ]]; then
+    ensure_backup_if_needed
+    package_name="yodaily-images"
+    upsert_env_var GITLAB_PACKAGE_NAME "$package_name"
+    log "Set GITLAB_PACKAGE_NAME=$package_name"
   fi
-
-  warn "Pull image GHCR gagal — kemungkinan Docker belum login ke ghcr.io (package private)."
-  local input_user=""
-  if [[ -n "$ghcr_user" ]]; then
-    read -r -p "[fresh-setup] Username GitHub untuk docker login ghcr.io [$ghcr_user]: " input_user
-    ghcr_user="${input_user:-$ghcr_user}"
-  else
-    read -r -p "[fresh-setup] Username GitHub untuk docker login ghcr.io: " ghcr_user
-  fi
-  [[ -n "$ghcr_user" ]] || die "Username GHCR tidak boleh kosong."
-
-  log "Silakan tempel GitHub PAT (scope minimal read:packages) untuk login ke ghcr.io:"
-  docker login ghcr.io -u "$ghcr_user" || die "docker login ghcr.io gagal."
-
-  log "Mengulangi pull image GHCR..."
-  docker compose --env-file .env -f docker-compose.prod.yml pull backend scheduler frontend
 }
 
 compose_cmd() {
@@ -406,7 +324,10 @@ main() {
   log "Memvalidasi konfigurasi docker-compose.prod.yml..."
   compose_cmd config --quiet
 
-  pull_ghcr_images_with_login_fallback
+  local target_tag
+  target_tag="$(read_env_var IMAGE_TAG)"
+  target_tag="${target_tag:-production}"
+  fetch_prod_images all "$target_tag"
 
   log "Menyalakan database PostgreSQL (db) dan menunggu healthy..."
   compose_cmd up -d --wait db

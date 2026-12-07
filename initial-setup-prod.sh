@@ -5,12 +5,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="$SCRIPT_DIR/docker-compose.prod.yml"
 ENV_FILE="$SCRIPT_DIR/.env"
 
+# shellcheck source=scripts/lib-package-registry.sh
+source "$SCRIPT_DIR/scripts/lib-package-registry.sh"
+
 INSPECT_ONLY=false
 PREPARE_ENV_ONLY=false
 SKIP_BACKUP=false
 FORCE_ENV=false
 PREFIX_OVERRIDE=""
-GHCR_USER_OVERRIDE=""
+GITLAB_URL_OVERRIDE=""
+PROJECT_PATH_OVERRIDE=""
 
 DETECTED_PROJECT=""
 DETECTED_DB_MOUNT_TYPE=""
@@ -19,16 +23,20 @@ DETECTED_DB_SOURCE=""
 DETECTED_STORAGE=""
 DETECTED_PREFIX=""
 DETECTED_TAG="production"
+DETECTED_GITLAB_URL=""
+DETECTED_PROJECT_PATH=""
+DETECTED_PACKAGE_NAME="yodaily-images"
 
 usage() {
   cat <<'EOF'
 Penggunaan:
-  ./initial-setup-prod.sh                      Auto-isi .env dari container lama, backup DB, pull image GHCR (minta login interaktif bila belum), migrasi, backup:sync, lalu nyalakan stack.
+  ./initial-setup-prod.sh                      Auto-isi .env dari container lama, backup DB, ambil image dari GitLab Package Registry, migrasi, backup:sync, lalu nyalakan stack.
   ./initial-setup-prod.sh --inspect            Tampilkan nilai terdeteksi tanpa mengubah .env atau container (read-only).
-  ./initial-setup-prod.sh --prepare-env        Deteksi dan isi otomatis variabel GHCR yang masih kosong/placeholder ke .env, lalu berhenti.
-  ./initial-setup-prod.sh --prefix <prefix>    Isi GHCR_IMAGE_PREFIX secara eksplisit (berguna jika folder deploy bukan git repo).
-  ./initial-setup-prod.sh --ghcr-user <user>   Username GitHub untuk prompt docker login ghcr.io (default: owner dari GHCR_IMAGE_PREFIX).
-  ./initial-setup-prod.sh --force-env          Timpa nilai variabel GHCR di .env walaupun sudah terisi.
+  ./initial-setup-prod.sh --prepare-env        Deteksi dan isi otomatis variabel deploy yang masih kosong/placeholder ke .env, lalu berhenti.
+  ./initial-setup-prod.sh --prefix <nama>      Isi IMAGE_PREFIX secara eksplisit (default: yodaily).
+  ./initial-setup-prod.sh --gitlab-url <url>   Isi GITLAB_URL secara eksplisit (contoh: http://git.yogya.com).
+  ./initial-setup-prod.sh --project-path <p>   Isi GITLAB_PROJECT_PATH secara eksplisit (contoh: jeco/ppa-ceklis).
+  ./initial-setup-prod.sh --force-env          Timpa nilai variabel deploy di .env walaupun sudah terisi.
   ./initial-setup-prod.sh --skip-backup        Lewati pg_dump otomatis (hanya jika backup terverifikasi sudah dibuat manual).
   ./initial-setup-prod.sh -h | --help          Tampilkan bantuan ini.
 EOF
@@ -39,89 +47,28 @@ require_docker() {
   docker compose version >/dev/null 2>&1 || { echo "Error: docker compose v2+ tidak tersedia." >&2; exit 1; }
 }
 
-read_env_var() {
-  local key="$1"
-  local line value
-  [[ -f "$ENV_FILE" ]] || return 0
-  line="$(grep -E "^[[:space:]]*(export[[:space:]]+)?${key}=" "$ENV_FILE" | tail -n 1 || true)"
-  [[ -n "$line" ]] || return 0
-  value="${line#*=}"
-  value="${value%$'\r'}"
-  if [[ "$value" =~ ^\"(.*)\"$ ]]; then
-    value="${BASH_REMATCH[1]}"
-  elif [[ "$value" =~ ^\'(.*)\'$ ]]; then
-    value="${BASH_REMATCH[1]}"
-  fi
-  printf '%s' "$value"
-}
-
-upsert_env_var() {
-  local key="$1"
-  local value="$2"
-  local tmp_file line replaced=false
-
-  umask 077
-  tmp_file="$(mktemp "${ENV_FILE}.tmp.XXXXXX")"
-  chmod 600 "$tmp_file"
-
-  if [[ -f "$ENV_FILE" ]]; then
-    while IFS= read -r line || [[ -n "$line" ]]; do
-      local clean_line="${line%$'\r'}"
-      if [[ "$clean_line" =~ ^[[:space:]]*(export[[:space:]]+)?${key}= ]]; then
-        if [[ "$replaced" == false ]]; then
-          printf '%s=%s\n' "$key" "$value" >> "$tmp_file"
-          replaced=true
-        fi
-      else
-        printf '%s\n' "$clean_line" >> "$tmp_file"
-      fi
-    done < "$ENV_FILE"
-  fi
-
-  if [[ "$replaced" == false ]]; then
-    printf '%s=%s\n' "$key" "$value" >> "$tmp_file"
-  fi
-
-  mv -f "$tmp_file" "$ENV_FILE"
-  chmod 600 "$ENV_FILE"
-}
-
-parse_ghcr_prefix_from_url() {
-  local remote_url="${1:-}"
-  local path=""
-  remote_url="${remote_url%$'\r'}"
-  remote_url="${remote_url%/}"
-  remote_url="${remote_url%.git}"
-  [[ -n "$remote_url" ]] || return 0
-
-  if [[ "$remote_url" =~ github\.com[:/]([^/]+/[^/]+)$ ]]; then
-    path="${BASH_REMATCH[1]}"
-    path="$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')"
-    printf 'ghcr.io/%s' "$path"
-  fi
-}
-
-extract_ghcr_user_from_prefix() {
-  local prefix="${1:-}"
-  if [[ "$prefix" =~ ^ghcr\.io/([^/]+)/ ]]; then
-    printf '%s' "${BASH_REMATCH[1]}"
-  fi
-}
-
 detect_values() {
   DETECTED_PROJECT=""
   DETECTED_DB_MOUNT_TYPE=""
   DETECTED_VOLUME=""
   DETECTED_DB_SOURCE=""
   DETECTED_STORAGE=""
-  DETECTED_PREFIX="$PREFIX_OVERRIDE"
+  DETECTED_PREFIX="${PREFIX_OVERRIDE:-yodaily}"
   DETECTED_TAG="production"
+  DETECTED_GITLAB_URL=""
+  DETECTED_PROJECT_PATH=""
+  DETECTED_PACKAGE_NAME="yodaily-images"
 
-  if [[ -z "$DETECTED_PREFIX" ]] && command -v git >/dev/null 2>&1; then
+  PARSED_GITLAB_URL=""
+  PARSED_GITLAB_PROJECT_PATH=""
+  if command -v git >/dev/null 2>&1 && git -C "$SCRIPT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     local remote_url=""
-    remote_url="$(git -C "$SCRIPT_DIR" remote get-url origin 2>/dev/null || true)"
-    DETECTED_PREFIX="$(parse_ghcr_prefix_from_url "$remote_url")"
+    remote_url="$(git -C "$SCRIPT_DIR" remote get-url gitlab 2>/dev/null || git -C "$SCRIPT_DIR" remote get-url origin 2>/dev/null || true)"
+    parse_gitlab_remote_url "$remote_url"
   fi
+
+  DETECTED_GITLAB_URL="${GITLAB_URL_OVERRIDE:-${PARSED_GITLAB_URL:-http://git.yogya.com}}"
+  DETECTED_PROJECT_PATH="${PROJECT_PATH_OVERRIDE:-${PARSED_GITLAB_PROJECT_PATH:-jeco/ppa-ceklis}}"
 
   if command -v docker >/dev/null 2>&1; then
     if docker inspect perf-app-db >/dev/null 2>&1; then
@@ -156,7 +103,16 @@ needs_env_value() {
 }
 
 sync_env_file() {
-  local keys=(COMPOSE_PROJECT_NAME DB_VOLUME_NAME LARAVEL_STORAGE_PATH GHCR_IMAGE_PREFIX IMAGE_TAG)
+  local keys=(
+    COMPOSE_PROJECT_NAME
+    DB_VOLUME_NAME
+    LARAVEL_STORAGE_PATH
+    IMAGE_PREFIX
+    IMAGE_TAG
+    GITLAB_URL
+    GITLAB_PROJECT_PATH
+    GITLAB_PACKAGE_NAME
+  )
   local any_needed=false
   local key
 
@@ -168,7 +124,7 @@ sync_env_file() {
   done
 
   if [[ "$any_needed" == false ]]; then
-    echo "[0/9] Semua variabel GHCR di $ENV_FILE sudah terisi; tidak ada perubahan pada .env."
+    echo "[0/9] Semua variabel deploy di $ENV_FILE sudah terisi; tidak ada perubahan pada .env."
     return 0
   fi
 
@@ -208,18 +164,29 @@ sync_env_file() {
     updates_vals+=("$DETECTED_STORAGE")
   fi
 
-  if needs_env_value "GHCR_IMAGE_PREFIX"; then
-    [[ -n "$DETECTED_PREFIX" ]] || {
-      echo "Error: Gagal mendeteksi GHCR_IMAGE_PREFIX otomatis. Jalankan ulang dengan --prefix ghcr.io/<owner>/<repo> atau isi di $ENV_FILE." >&2
-      exit 1
-    }
-    updates_keys+=("GHCR_IMAGE_PREFIX")
+  if needs_env_value "IMAGE_PREFIX"; then
+    updates_keys+=("IMAGE_PREFIX")
     updates_vals+=("$DETECTED_PREFIX")
   fi
 
   if needs_env_value "IMAGE_TAG"; then
     updates_keys+=("IMAGE_TAG")
     updates_vals+=("$DETECTED_TAG")
+  fi
+
+  if needs_env_value "GITLAB_URL"; then
+    updates_keys+=("GITLAB_URL")
+    updates_vals+=("$DETECTED_GITLAB_URL")
+  fi
+
+  if needs_env_value "GITLAB_PROJECT_PATH"; then
+    updates_keys+=("GITLAB_PROJECT_PATH")
+    updates_vals+=("$DETECTED_PROJECT_PATH")
+  fi
+
+  if needs_env_value "GITLAB_PACKAGE_NAME"; then
+    updates_keys+=("GITLAB_PACKAGE_NAME")
+    updates_vals+=("$DETECTED_PACKAGE_NAME")
   fi
 
   local backup_env="${ENV_FILE}.bak-$(date +%Y%m%d-%H%M%S)"
@@ -246,8 +213,11 @@ run_inspect() {
     echo "# Peringatan: mount DB bukan named volume (type=${DETECTED_DB_MOUNT_TYPE:-unknown}, source=${DETECTED_DB_SOURCE:-unknown})."
   fi
   echo "LARAVEL_STORAGE_PATH=${DETECTED_STORAGE}"
-  echo "GHCR_IMAGE_PREFIX=${DETECTED_PREFIX}"
+  echo "IMAGE_PREFIX=${DETECTED_PREFIX}"
   echo "IMAGE_TAG=${DETECTED_TAG}"
+  echo "GITLAB_URL=${DETECTED_GITLAB_URL}"
+  echo "GITLAB_PROJECT_PATH=${DETECTED_PROJECT_PATH}"
+  echo "GITLAB_PACKAGE_NAME=${DETECTED_PACKAGE_NAME}"
 
   if docker inspect perf-app-backend >/dev/null 2>&1; then
     echo "# Mount backend saat ini:"
@@ -275,13 +245,18 @@ main() {
         shift
         ;;
       --prefix)
-        [[ $# -ge 2 && -n "$2" ]] || { echo "Error: --prefix membutuhkan nilai (contoh: --prefix ghcr.io/owner/repo)." >&2; exit 1; }
+        [[ $# -ge 2 && -n "$2" ]] || { echo "Error: --prefix membutuhkan nilai (contoh: --prefix yodaily)." >&2; exit 1; }
         PREFIX_OVERRIDE="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
         shift 2
         ;;
-      --ghcr-user)
-        [[ $# -ge 2 && -n "$2" ]] || { echo "Error: --ghcr-user membutuhkan username GitHub." >&2; exit 1; }
-        GHCR_USER_OVERRIDE="$2"
+      --gitlab-url)
+        [[ $# -ge 2 && -n "$2" ]] || { echo "Error: --gitlab-url membutuhkan URL (contoh: http://git.yogya.com)." >&2; exit 1; }
+        GITLAB_URL_OVERRIDE="${2%/}"
+        shift 2
+        ;;
+      --project-path)
+        [[ $# -ge 2 && -n "$2" ]] || { echo "Error: --project-path membutuhkan path project (contoh: jeco/ppa-ceklis)." >&2; exit 1; }
+        PROJECT_PATH_OVERRIDE="$2"
         shift 2
         ;;
       -h|--help)
@@ -319,7 +294,9 @@ main() {
     DB_DATABASE
     DB_USERNAME
     DB_PASSWORD
-    GHCR_IMAGE_PREFIX
+    IMAGE_PREFIX
+    GITLAB_URL
+    GITLAB_PROJECT_PATH
     COMPOSE_PROJECT_NAME
     DB_VOLUME_NAME
     LARAVEL_STORAGE_PATH
@@ -364,31 +341,11 @@ main() {
   echo "[3/9] Memvalidasi konfigurasi Compose production..."
   docker compose --env-file .env -f docker-compose.prod.yml config --quiet
 
-  echo "[4/9] Mengunduh image GHCR sebelum menghentikan layanan..."
-  if ! docker compose --env-file .env -f docker-compose.prod.yml pull backend scheduler frontend; then
-    local ghcr_prefix ghcr_user
-    ghcr_prefix="$(read_env_var GHCR_IMAGE_PREFIX)"
-    ghcr_user="${GHCR_USER_OVERRIDE:-$(extract_ghcr_user_from_prefix "$ghcr_prefix")}"
-
-    if [[ -t 0 ]]; then
-      echo ""
-      echo "Pull GHCR gagal (belum login ke ghcr.io atau PAT expired/invalid)."
-      echo "Silakan login — masukkan GitHub PAT (scope read:packages) saat diminta Password:"
-      if [[ -n "$ghcr_user" ]]; then
-        docker login ghcr.io -u "$ghcr_user"
-      else
-        docker login ghcr.io
-      fi
-      echo "Mencoba ulang pull image GHCR..."
-      if ! docker compose --env-file .env -f docker-compose.prod.yml pull backend scheduler frontend; then
-        echo "Error: Pull image GHCR masih gagal setelah login. Periksa PAT (scope read:packages) atau akses package." >&2
-        exit 1
-      fi
-    else
-      echo "Error: Gagal pull image GHCR pada shell non-interaktif. Jalankan dulu: docker login ghcr.io -u ${ghcr_user:-<github-username>}" >&2
-      exit 1
-    fi
-  fi
+  local target_tag
+  target_tag="$(read_env_var IMAGE_TAG)"
+  target_tag="${target_tag:-production}"
+  echo "[4/9] Mengambil image dari GitLab Package Registry sebelum menghentikan layanan (tag: $target_tag)..."
+  fetch_prod_images all "$target_tag"
 
   if [[ "$SKIP_BACKUP" == false ]]; then
     echo "[5/9] Membuat backup PostgreSQL sebelum cutover..."
@@ -399,7 +356,7 @@ main() {
     fi
 
     local backup_dir="${BACKUP_DIR:-$SCRIPT_DIR/backups}"
-    local backup_file="$backup_dir/db-before-ghcr-cutover-$(date +%Y%m%d-%H%M%S).sql.gz"
+    local backup_file="$backup_dir/db-before-cutover-$(date +%Y%m%d-%H%M%S).sql.gz"
     umask 077
     mkdir -p "$backup_dir"
 
