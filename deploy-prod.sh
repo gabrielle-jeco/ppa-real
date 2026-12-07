@@ -5,6 +5,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE_FILE="$SCRIPT_DIR/docker-compose.prod.yml"
 ENV_FILE="$SCRIPT_DIR/.env"
 
+# shellcheck source=scripts/lib-package-registry.sh
+source "$SCRIPT_DIR/scripts/lib-package-registry.sh"
+
 FRONTEND_ONLY=false
 SKIP_MIGRATE=false
 TAG_OVERRIDE=""
@@ -12,10 +15,10 @@ TAG_OVERRIDE=""
 usage() {
   cat <<'EOF'
 Penggunaan:
-  ./deploy-prod.sh                    Update penuh (pull -> stop app -> migrate --force -> up -> status).
-  ./deploy-prod.sh --frontend-only    Pull & update container frontend saja (tanpa restart backend).
-  ./deploy-prod.sh --skip-migrate     Pull semua image lalu update container tanpa downtime migrasi (hanya rilis tanpa perubahan schema).
-  ./deploy-prod.sh --tag <tag>        Deploy / rollback memakai tag spesifik (contoh: sha-abc1234).
+  ./deploy-prod.sh                    Update penuh (ambil image dari GitLab Package Registry -> stop app -> migrate --force -> up -> status).
+  ./deploy-prod.sh --frontend-only    Ambil & update container frontend saja (tanpa restart backend).
+  ./deploy-prod.sh --skip-migrate     Ambil semua image lalu update container tanpa downtime migrasi (hanya rilis tanpa perubahan schema).
+  ./deploy-prod.sh --tag <tag>        Deploy / rollback memakai tag spesifik (contoh: sha-abc12345).
   ./deploy-prod.sh -h | --help        Tampilkan bantuan ini.
 EOF
 }
@@ -31,7 +34,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --tag)
-      [[ $# -ge 2 && -n "$2" ]] || { echo "Error: --tag membutuhkan nilai (contoh: --tag sha-abc123)." >&2; exit 1; }
+      [[ $# -ge 2 && -n "$2" ]] || { echo "Error: --tag membutuhkan nilai (contoh: --tag sha-abc12345)." >&2; exit 1; }
       TAG_OVERRIDE="$2"
       shift 2
       ;;
@@ -60,21 +63,6 @@ cd "$SCRIPT_DIR"
 [[ -f "$COMPOSE_FILE" ]] || { echo "Error: $COMPOSE_FILE tidak ditemukan." >&2; exit 1; }
 [[ -f "$ENV_FILE" ]] || { echo "Error: $ENV_FILE tidak ditemukan." >&2; exit 1; }
 
-read_env_var() {
-  local key="$1"
-  local line value
-  line="$(grep -E "^[[:space:]]*(export[[:space:]]+)?${key}=" "$ENV_FILE" | tail -n 1 || true)"
-  [[ -n "$line" ]] || return 0
-  value="${line#*=}"
-  value="${value%$'\r'}"
-  if [[ "$value" =~ ^\"(.*)\"$ ]]; then
-    value="${BASH_REMATCH[1]}"
-  elif [[ "$value" =~ ^\'(.*)\'$ ]]; then
-    value="${BASH_REMATCH[1]}"
-  fi
-  printf '%s' "$value"
-}
-
 DB_VOLUME_NAME="$(read_env_var DB_VOLUME_NAME)"
 LARAVEL_STORAGE_PATH="$(read_env_var LARAVEL_STORAGE_PATH)"
 
@@ -89,6 +77,9 @@ docker volume inspect "$DB_VOLUME_NAME" >/dev/null 2>&1 || {
   exit 1
 }
 
+ACTIVE_TAG="${TAG_OVERRIDE:-$(read_env_var IMAGE_TAG)}"
+ACTIVE_TAG="${ACTIVE_TAG:-production}"
+
 if [[ -n "$TAG_OVERRIDE" ]]; then
   export IMAGE_TAG="$TAG_OVERRIDE"
   echo "Menggunakan IMAGE_TAG=$IMAGE_TAG (catatan: rollback image tidak membatalkan migrasi database)."
@@ -97,21 +88,21 @@ fi
 docker compose --env-file .env -f docker-compose.prod.yml config --quiet
 
 if [[ "$FRONTEND_ONLY" == true ]]; then
-  echo "[1/2] Mengunduh image frontend..."
-  docker compose --env-file .env -f docker-compose.prod.yml pull frontend
+  echo "[1/2] Mengambil image frontend dari GitLab Package Registry (tag: $ACTIVE_TAG)..."
+  fetch_prod_images frontend "$ACTIVE_TAG"
   echo "[2/2] Memperbarui container frontend..."
   docker compose --env-file .env -f docker-compose.prod.yml up -d --no-deps frontend
 elif [[ "$SKIP_MIGRATE" == true ]]; then
-  echo "[1/3] Mengunduh image backend, scheduler, dan frontend..."
-  docker compose --env-file .env -f docker-compose.prod.yml pull backend scheduler frontend
+  echo "[1/3] Mengambil image backend dan frontend dari GitLab Package Registry (tag: $ACTIVE_TAG)..."
+  fetch_prod_images all "$ACTIVE_TAG"
   echo "[2/3] Memastikan DB sehat dan memperbarui backend..."
   docker compose --env-file .env -f docker-compose.prod.yml up -d --wait db
   docker compose --env-file .env -f docker-compose.prod.yml up -d --no-deps --wait backend
   echo "[3/3] Memperbarui frontend dan scheduler..."
   docker compose --env-file .env -f docker-compose.prod.yml up -d --no-deps frontend scheduler
 else
-  echo "[1/5] Mengunduh image terbaru (tanpa menghentikan layanan)..."
-  docker compose --env-file .env -f docker-compose.prod.yml pull backend scheduler frontend
+  echo "[1/5] Mengambil image terbaru dari GitLab Package Registry (tanpa menghentikan layanan, tag: $ACTIVE_TAG)..."
+  fetch_prod_images all "$ACTIVE_TAG"
   echo "[2/5] Menghentikan sementara scheduler, frontend, dan backend..."
   docker compose --env-file .env -f docker-compose.prod.yml stop scheduler frontend backend
   echo "[3/5] Menjalankan migrasi database..."
