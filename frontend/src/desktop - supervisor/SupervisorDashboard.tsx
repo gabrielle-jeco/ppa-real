@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Clock3 } from 'lucide-react';
 import SupervisorAssignedTasks from '../general/SupervisorAssignedTasks';
 import CrewTaskExportModal from '../general/CrewTaskExportModal';
+import SupervisorDeadlineExtensionModal from '../general/SupervisorDeadlineExtensionModal';
 import CrewList from './CrewList';
 import CrewDetail from './CrewDetail';
 
@@ -10,10 +12,29 @@ export default function SupervisorDashboard() {
     const [activeTab, setActiveTab] = useState<'crew' | 'assigned'>('crew');
     const [assignedMounted, setAssignedMounted] = useState(false);
     const [loading, setLoading] = useState(true);
+    const [extensionModalOpen, setExtensionModalOpen] = useState(false);
+    const [pendingExtensionCount, setPendingExtensionCount] = useState(0);
     const refreshTimerRef = useRef<number | null>(null);
+
+    const fetchPendingExtensionCount = async () => {
+        try {
+            const token = localStorage.getItem('auth_token');
+            if (!token) return;
+            const response = await fetch('/api/supervisor/deadline-extension-requests?tab=pending&per_page=1', {
+                headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+            });
+            if (response.ok) {
+                const payload = await response.json();
+                setPendingExtensionCount(Number(payload.pending_count || 0));
+            }
+        } catch (error) {
+            console.error('Gagal mengambil jumlah pengajuan perpanjang tenggat', error);
+        }
+    };
 
     useEffect(() => {
         fetchDashboardData();
+        fetchPendingExtensionCount();
 
         return () => {
             if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
@@ -70,8 +91,31 @@ export default function SupervisorDashboard() {
             <div className="flex flex-wrap items-center gap-2 border-b bg-white p-3" role="tablist" aria-label="Dashboard Supervisor">
                 <button role="tab" aria-selected={activeTab === 'crew'} onClick={() => setActiveTab('crew')} className={`rounded-xl px-4 py-2 text-sm font-bold ${activeTab === 'crew' ? 'bg-primary text-white' : 'text-gray-500'}`}>Penugasan Crew</button>
                 <button role="tab" aria-selected={activeTab === 'assigned'} onClick={() => { setAssignedMounted(true); setActiveTab('assigned'); }} className={`rounded-xl px-4 py-2 text-sm font-bold ${activeTab === 'assigned' ? 'bg-primary text-white' : 'text-gray-500'}`}>Tugas dari Manager</button>
-                <div className="ml-auto"><CrewTaskExportModal /></div>
+                <div className="ml-auto flex items-center gap-2">
+                    <button
+                        type="button"
+                        onClick={() => setExtensionModalOpen(true)}
+                        className="relative inline-flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-black text-amber-800 transition hover:bg-amber-100"
+                    >
+                        <Clock3 size={15} />
+                        Perpanjang Tenggat
+                        {pendingExtensionCount > 0 && (
+                            <span className="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-black text-white">
+                                {pendingExtensionCount > 99 ? '99+' : pendingExtensionCount}
+                            </span>
+                        )}
+                    </button>
+                    <CrewTaskExportModal />
+                </div>
             </div>
+            <SupervisorDeadlineExtensionModal
+                open={extensionModalOpen}
+                onClose={() => setExtensionModalOpen(false)}
+                onChanged={() => {
+                    void fetchPendingExtensionCount();
+                    scheduleDashboardRefresh();
+                }}
+            />
             {assignedMounted && (
                 <div className={`${activeTab === 'assigned' ? 'flex' : 'hidden'} min-h-0 flex-1`}>
                     <SupervisorAssignedTasks supervisor={dashboardData.supervisor} active={activeTab === 'assigned'} />

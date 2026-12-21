@@ -228,6 +228,14 @@ export default function CrewMobileApp({ user, onLogout }: CrewMobileAppProps) {
                     onClose={() => setSelectedTask(null)}
                     onUpload={handleUploadEvidence}
                     onDelete={handleDeleteEvidence}
+                    onTaskUpdated={(updatedTask) => {
+                        setSelectedTask((prev: any) => (
+                            prev?._selected_date
+                                ? { ...updatedTask, _selected_date: prev._selected_date }
+                                : updatedTask
+                        ));
+                        setRefreshTrigger((prev) => prev + 1);
+                    }}
                 />
             )}
         </>

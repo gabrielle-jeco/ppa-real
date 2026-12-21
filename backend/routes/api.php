@@ -26,6 +26,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::patch('/notifications/{notification}/read', [App\Http\Controllers\UserNotificationController::class, 'markRead']);
 
     Route::get('/supervisor/crew-tasks/export', App\Http\Controllers\SupervisorCrewTaskExportController::class)->middleware('throttle:10,1');
+    Route::get('/supervisor/deadline-extension-requests', [App\Http\Controllers\TaskDeadlineExtensionRequestController::class, 'index']);
+    Route::patch('/supervisor/deadline-extension-requests/{deadlineExtensionRequest}/review', [App\Http\Controllers\TaskDeadlineExtensionRequestController::class, 'review']);
+    Route::get('/deadline-extension-requests/{deadlineExtensionRequest}/proof', [App\Http\Controllers\TaskDeadlineExtensionRequestController::class, 'proof']);
 
     // Dedicated manager assignment store; crew task IDs and relationship constraints stay independent.
     Route::get('/supervisor/manager-tasks', [App\Http\Controllers\ManagerTaskController::class, 'mine']);
@@ -75,6 +78,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::patch('/tasks/{id}/status', [App\Http\Controllers\TaskController::class, 'updateStatus']);
     Route::post('/tasks/{id}/reject', [App\Http\Controllers\TaskController::class, 'rejectEvidence']);
     Route::post('/tasks/{id}/evidence', [App\Http\Controllers\TaskController::class, 'uploadEvidence']);
+    Route::post('/tasks/{task}/deadline-extension-requests', [App\Http\Controllers\TaskDeadlineExtensionRequestController::class, 'store']);
 
     // Evaluation Routes
     Route::post('/evaluations', [App\Http\Controllers\EvaluationController::class, 'store']);

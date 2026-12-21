@@ -98,6 +98,26 @@ class TaskReviewWorkflowTest extends TestCase
         Schema::create('task_assignment_batches', function (Blueprint $table) {
             $table->id();
         });
+        Schema::create('task_deadline_extension_requests', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('task_id');
+            $table->string('requester_id');
+            $table->unsignedTinyInteger('attempt');
+            $table->string('status', 20)->default('pending');
+            $table->text('reason');
+            $table->string('proof_file_path');
+            $table->string('error_reference_id', 32)->nullable();
+            $table->string('error_code', 64)->nullable();
+            $table->dateTime('reported_server_time')->nullable();
+            $table->dateTime('reported_client_time')->nullable();
+            $table->dateTime('original_due_at');
+            $table->unsignedTinyInteger('approved_extension_minutes')->nullable();
+            $table->dateTime('approved_due_at')->nullable();
+            $table->string('reviewed_by')->nullable();
+            $table->text('rejection_reason')->nullable();
+            $table->dateTime('reviewed_at')->nullable();
+            $table->timestamps();
+        });
 
         Carbon::setTestNow(Carbon::parse('2026-10-09 22:00:00', 'Asia/Jakarta'));
     }

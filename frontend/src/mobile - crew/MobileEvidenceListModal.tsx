@@ -12,6 +12,7 @@ interface MobileEvidenceListModalProps {
     readOnly?: boolean;
     resultOnly?: boolean;
     renderThumbnail?: (evidence: any) => React.ReactNode;
+    extensionAction?: React.ReactNode;
 }
 
 export default function MobileEvidenceListModal({
@@ -20,7 +21,8 @@ export default function MobileEvidenceListModal({
     task,
     onSelectImage,
     resultOnly = false,
-    renderThumbnail
+    renderThumbnail,
+    extensionAction
 }: MobileEvidenceListModalProps) {
     const [animateIn, setAnimateIn] = useState(false);
 
@@ -161,7 +163,8 @@ export default function MobileEvidenceListModal({
                 </div>
 
                 {/* Footer */}
-                <div className="mt-8">
+                <div className="mt-6 space-y-3">
+                    {extensionAction}
                     <button
                         onClick={handleClose}
                         className="w-full bg-blue-600 text-white font-bold py-3.5 rounded-full shadow-lg active:scale-95 transition-transform"

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { LogOut, CheckSquare, BarChart2, Users, MapPin, ShoppingBasket, Star } from 'lucide-react';
+import { LogOut, CheckSquare, BarChart2, Users, MapPin, ShoppingBasket, Star, Clock3 } from 'lucide-react';
 import MobileLayout from './MobileLayout';
+import SupervisorDeadlineExtensionModal from '../general/SupervisorDeadlineExtensionModal';
 import { formatDisplayNumber } from '../general/numberFormat';
 import { logoutSession } from '../utils/authSession';
 
@@ -13,8 +14,25 @@ const SupervisorDashboardMobile: React.FC<DashboardProps> = ({ onNavigate, user 
     // onNavigate is a prop we'll use to switch 'pages' in this mobile view (Dashboard -> CrewList)
     const [stats, setStats] = useState<any>(null);
     const [avgCrewProgress, setAvgCrewProgress] = useState(0);
+    const [extensionModalOpen, setExtensionModalOpen] = useState(false);
+    const [pendingExtensionCount, setPendingExtensionCount] = useState(0);
+
+    const fetchPendingExtensionCount = async () => {
+        try {
+            const response = await fetch('/api/supervisor/deadline-extension-requests?tab=pending&per_page=1', {
+                headers: { Authorization: `Bearer ${localStorage.getItem('auth_token')}`, Accept: 'application/json' },
+            });
+            if (response.ok) {
+                const payload = await response.json();
+                setPendingExtensionCount(Number(payload.pending_count || 0));
+            }
+        } catch (error) {
+            console.error('Gagal mengambil jumlah pengajuan perpanjang tenggat', error);
+        }
+    };
 
     useEffect(() => {
+        fetchPendingExtensionCount();
         const fetchStats = async () => {
             try {
                 const response = await fetch('/api/supervisor/stats', {
@@ -131,6 +149,35 @@ const SupervisorDashboardMobile: React.FC<DashboardProps> = ({ onNavigate, user 
                     onClick={() => onNavigate('CASHIER')}
                 />
             </div>
+
+            <button
+                type="button"
+                onClick={() => setExtensionModalOpen(true)}
+                className="mt-4 flex w-full items-center justify-between rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3.5 text-left transition hover:bg-amber-100 active:scale-[0.99]"
+            >
+                <span className="flex items-center gap-3">
+                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white text-amber-600 shadow-sm">
+                        <Clock3 size={20} />
+                    </span>
+                    <span>
+                        <span className="block text-sm font-bold text-amber-900">Perpanjang Tenggat</span>
+                        <span className="block text-[11px] text-amber-700">Review pengajuan kendala jam server</span>
+                    </span>
+                </span>
+                {pendingExtensionCount > 0 && (
+                    <span className="rounded-full bg-red-500 px-2.5 py-0.5 text-xs font-black text-white">
+                        {pendingExtensionCount > 99 ? '99+' : pendingExtensionCount}
+                    </span>
+                )}
+            </button>
+
+            <SupervisorDeadlineExtensionModal
+                open={extensionModalOpen}
+                onClose={() => setExtensionModalOpen(false)}
+                onChanged={() => {
+                    void fetchPendingExtensionCount();
+                }}
+            />
 
             {/* 4. Logout Button (Bottom) */}
             <button

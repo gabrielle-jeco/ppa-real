@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, X, Image as ImageIcon } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Camera, Clock3, X, Image as ImageIcon } from 'lucide-react';
 import MobileEvidenceListModal from './MobileEvidenceListModal';
 import MobileCrewTaskPreview from './MobileCrewTaskPreview';
 import MobileActionModal from '../general/MobileActionModal';
 import MobileCameraCapture from '../general/MobileCameraCapture';
+import TaskDeadlineExtensionRequestModal, { type DeadlineExtensionErrorContext } from '../general/TaskDeadlineExtensionRequestModal';
 import { compressImage } from '../utils/imageCompressor';
-import { formatEvidenceUploadError } from '../utils/evidenceUploadError';
-import { getMobileEvidenceAccess } from '../utils/mobileTaskEvidence';
+import { EvidenceUploadRequestError, formatEvidenceUploadError } from '../utils/evidenceUploadError';
+import { getMobileEvidenceAccess, isDeadlineUploadError } from '../utils/mobileTaskEvidence';
 import { validateEvidenceFile } from '../utils/managerAssignments';
 
 interface MobileTaskExecutionProps {
@@ -14,6 +16,7 @@ interface MobileTaskExecutionProps {
     onClose: () => void;
     onUpload: (formData: FormData) => Promise<void>;
     onDelete?: (evidenceId: number) => Promise<void>;
+    onTaskUpdated?: (updatedTask: any) => void;
     readOnly?: boolean;
     resultOnly?: boolean;
     renderEvidenceThumbnail?: (evidence: any) => React.ReactNode;
@@ -22,7 +25,7 @@ interface MobileTaskExecutionProps {
 
 }
 
-export default function MobileTaskExecution({ task, onClose, onUpload, onDelete, readOnly = false, resultOnly = false, renderEvidenceThumbnail, renderEvidencePreview, onDownloadEvidence }: MobileTaskExecutionProps) {
+export default function MobileTaskExecution({ task, onClose, onUpload, onDelete, onTaskUpdated, readOnly = false, resultOnly = false, renderEvidenceThumbnail, renderEvidencePreview, onDownloadEvidence }: MobileTaskExecutionProps) {
     const viewDate = task._selected_date;
 
     const getInitialPreview = (imgUrl: string | null) => {
@@ -64,6 +67,76 @@ export default function MobileTaskExecution({ task, onClose, onUpload, onDelete,
     // Camera State
     const [showCamera, setShowCamera] = useState(false);
 
+    // Deadline extension & upload error modal state (Crew flow)
+    const [uploadErrorState, setUploadErrorState] = useState<{
+        text: string;
+        isDeadline: boolean;
+        context: DeadlineExtensionErrorContext;
+    } | null>(null);
+    const [showExtensionModal, setShowExtensionModal] = useState(false);
+    const [extensionErrorContext, setExtensionErrorContext] = useState<DeadlineExtensionErrorContext | null>(null);
+
+    const extensionSummary = !resultOnly ? task.deadline_extension_summary : null;
+    const latestExtension = extensionSummary?.latest_request || null;
+    const canRequestExtension = !resultOnly && !readOnly && Boolean(extensionSummary?.can_request);
+    const isLocallyPastDue = Boolean(task.due_at && new Date(task.due_at) < new Date());
+    const showExtensionSection = !resultOnly && !readOnly && (isLocallyPastDue || Boolean(latestExtension));
+
+    const openExtensionModal = (context: DeadlineExtensionErrorContext | null = null) => {
+        setExtensionErrorContext(context);
+        setUploadErrorState(null);
+        setShowExtensionModal(true);
+    };
+
+    const formatExtensionDueTime = (value?: string | null) => {
+        if (!value) return '';
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return '';
+        return new Intl.DateTimeFormat('id-ID', {
+            timeZone: 'Asia/Jakarta',
+            hour: '2-digit',
+            minute: '2-digit',
+            hourCycle: 'h23',
+        }).format(date) + ' WIB';
+    };
+
+    const extensionActionNode = showExtensionSection ? (
+        <div className="space-y-2">
+            {latestExtension?.status === 'pending' && (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
+                    <p className="font-bold">Perpanjangan tenggat sedang menunggu review supervisor.</p>
+                    <p className="mt-0.5 text-[11px] text-amber-700">Pengajuan {extensionSummary.attempts_used}/{extensionSummary.max_attempts}.</p>
+                </div>
+            )}
+            {latestExtension?.status === 'approved' && (
+                <div className="rounded-2xl border border-green-200 bg-green-50 px-3.5 py-2.5 text-xs text-green-800">
+                    <p className="font-bold">Tenggat diperpanjang +{latestExtension.approved_extension_minutes} menit</p>
+                    {latestExtension.approved_due_at && (
+                        <p className="mt-0.5 text-[11px] text-green-700">Batas baru: {formatExtensionDueTime(latestExtension.approved_due_at)}.</p>
+                    )}
+                </div>
+            )}
+            {latestExtension?.status === 'rejected' && (
+                <div className="rounded-2xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
+                    <p className="font-bold">Pengajuan perpanjangan ditolak</p>
+                    {latestExtension.rejection_reason && (
+                        <p className="mt-0.5 text-[11px] text-red-700">Alasan: {latestExtension.rejection_reason}</p>
+                    )}
+                </div>
+            )}
+            {canRequestExtension && (
+                <button
+                    type="button"
+                    onClick={() => openExtensionModal(null)}
+                    className="flex w-full items-center justify-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 py-2.5 text-xs font-black text-amber-800 transition hover:bg-amber-100 active:scale-95"
+                >
+                    <Clock3 size={15} />
+                    Ajukan Perpanjang Tenggat
+                </button>
+            )}
+        </div>
+    ) : null;
+
     const handleSlotClick = (type: 'before' | 'after') => {
         if (type === 'before' && !canUploadBefore) return;
         if (type === 'after' && !canUploadAfter) return;
@@ -92,7 +165,22 @@ export default function MobileTaskExecution({ task, onClose, onUpload, onDelete,
             await onUpload(formData);
         } catch (error: unknown) {
             console.error(error);
-            alert(formatEvidenceUploadError(error, task));
+            const text = formatEvidenceUploadError(error, task);
+            if (!resultOnly) {
+                const requestError = error instanceof EvidenceUploadRequestError ? error : null;
+                setUploadErrorState({
+                    text,
+                    isDeadline: isDeadlineUploadError(error),
+                    context: {
+                        referenceId: requestError?.payload?.reference_id,
+                        errorCode: requestError?.payload?.error_code,
+                        serverTime: requestError?.payload?.server_time || requestError?.responseServerTime || undefined,
+                        clientTime: new Date().toISOString(),
+                    },
+                });
+            } else {
+                alert(text);
+            }
         } finally {
             setIsUploading(false);
         }
@@ -245,6 +333,8 @@ export default function MobileTaskExecution({ task, onClose, onUpload, onDelete,
                             </div>
                         </div>
 
+                        {extensionActionNode && <div className="mb-4">{extensionActionNode}</div>}
+
                         {/* Footer Actions (History & Done) */}
                         <div className="flex items-center gap-3">
                             <button
@@ -288,6 +378,7 @@ export default function MobileTaskExecution({ task, onClose, onUpload, onDelete,
                 readOnly={isReadOnly}
                 resultOnly={resultOnly}
                 renderThumbnail={renderEvidenceThumbnail}
+                extensionAction={extensionActionNode}
             />
 
             {/* 3. Deepest History Preview */}
@@ -303,6 +394,71 @@ export default function MobileTaskExecution({ task, onClose, onUpload, onDelete,
                 resultOnly={resultOnly}
                 renderEvidence={renderEvidencePreview}
                 onDownloadEvidence={onDownloadEvidence}
+            />
+
+            {/* Upload Error Modal (Crew) */}
+            {uploadErrorState && createPortal(
+                <div
+                    role="alertdialog"
+                    aria-modal="true"
+                    aria-label="Unggah Bukti Gagal"
+                    className="fixed inset-0 z-[10040] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+                >
+                    <div className="w-full max-w-sm rounded-3xl bg-white p-5 shadow-2xl">
+                        <div className="flex items-start justify-between gap-3">
+                            <h3 className="text-base font-black text-red-700">Unggah Bukti Gagal</h3>
+                            <button
+                                type="button"
+                                onClick={() => setUploadErrorState(null)}
+                                className="rounded-full p-1 text-gray-400 hover:bg-gray-100"
+                                aria-label="Tutup"
+                            >
+                                <X size={18} />
+                            </button>
+                        </div>
+                        <pre className="mt-3 whitespace-pre-wrap break-words rounded-2xl border border-gray-200 bg-gray-50 p-3 font-sans text-xs leading-relaxed text-gray-700">
+                            {uploadErrorState.text}
+                        </pre>
+                        {uploadErrorState.isDeadline && canRequestExtension && (
+                            <p className="mt-2.5 text-[11px] leading-relaxed text-amber-700">
+                                Terkendala selisih jam server? Screenshot pesan ini lalu ajukan perpanjangan tenggat ke supervisor.
+                            </p>
+                        )}
+                        <div className="mt-4 flex flex-col gap-2">
+                            {uploadErrorState.isDeadline && canRequestExtension && (
+                                <button
+                                    type="button"
+                                    onClick={() => openExtensionModal(uploadErrorState.context)}
+                                    className="flex w-full items-center justify-center gap-2 rounded-2xl bg-amber-500 py-3 text-xs font-black text-white shadow-sm hover:bg-amber-600"
+                                >
+                                    <Clock3 size={15} />
+                                    Ajukan Perpanjang Tenggat
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => setUploadErrorState(null)}
+                                className="w-full rounded-2xl bg-gray-100 py-3 text-xs font-bold text-gray-700 hover:bg-gray-200"
+                            >
+                                Oke
+                            </button>
+                        </div>
+                    </div>
+                </div>,
+                document.body
+            )}
+
+            {/* Deadline Extension Request Modal */}
+            <TaskDeadlineExtensionRequestModal
+                open={showExtensionModal}
+                task={task}
+                errorContext={extensionErrorContext}
+                onClose={() => setShowExtensionModal(false)}
+                onSuccess={(updatedTask) => {
+                    setShowExtensionModal(false);
+                    setUploadErrorState(null);
+                    onTaskUpdated?.(updatedTask);
+                }}
             />
         </>
     );
