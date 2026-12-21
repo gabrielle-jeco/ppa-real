@@ -36,7 +36,9 @@ class Task extends Model
         'revision_deadline_at' => 'datetime',
     ];
 
-    protected $appends = ['task_id', 'manager_id', 'note', 'review_summary'];
+    protected $appends = ['task_id', 'manager_id', 'note', 'review_summary', 'deadline_extension_summary'];
+
+    protected $hidden = ['createdBy', 'deadlineExtensionRequests'];
 
     public function scopeActiveOnDate(Builder $query, Carbon|string $date): Builder
     {
@@ -149,8 +151,77 @@ class Task extends Model
             'can_approve' => $hasBefore
                 && $latestAfter?->review_status === 'pending'
                 && Carbon::now()->lte($approvalDeadline),
+            'can_upload_before' => $this->task_context !== 'manager_supervisor'
+                && $this->status !== 'approved'
+                && !$hasBefore
+                && Carbon::now()->lte(Carbon::parse($this->due_at)),
             'can_upload_after' => $canUploadAfter,
             'can_delete' => $canReject || $canUploadAfter,
+        ];
+    }
+
+    public function getDeadlineExtensionSummaryAttribute(): ?array
+    {
+        if (
+            $this->task_context === 'manager_supervisor'
+            || !$this->relationLoaded('deadlineExtensionRequests')
+            || !$this->relationLoaded('evidences')
+        ) {
+            return null;
+        }
+
+        $requests = $this->deadlineExtensionRequests->sortByDesc('attempt')->values();
+        $latest = $requests->first();
+        $attemptsUsed = $requests->count();
+        $hasPending = $requests->contains('status', 'pending');
+
+        $today = Carbon::today();
+        $now = Carbon::now();
+        $isTodayTask = $this->start_at
+            ? Carbon::parse($this->start_at)->isSameDay($today)
+            : (
+                Carbon::parse($this->created_at)->lte($today->copy()->endOfDay())
+                && Carbon::parse($this->due_at)->gte($today->copy()->startOfDay())
+            );
+        $isStarted = !$this->start_at || Carbon::parse($this->start_at)->lte($now);
+        $hasBlockingAfter = $this->evidences
+            ->where('type', 'after')
+            ->contains(fn ($evidence) => in_array($evidence->review_status, ['pending', 'approved'], true));
+
+        $isBackOffice = $this->relationLoaded('createdBy')
+            ? (bool) ($this->createdBy?->is_back_office ?? false)
+            : false;
+        $maxAllowedDueAt = $isBackOffice
+            ? $today->copy()->endOfDay()
+            : Carbon::parse($today->toDateString() . ' ' . config('task_review.normal_latest_due_time', '22:59:59'));
+
+        $canRequest = $isTodayTask
+            && $isStarted
+            && $this->status !== 'approved'
+            && !$hasBlockingAfter
+            && !$hasPending
+            && $attemptsUsed < TaskDeadlineExtensionRequest::MAX_ATTEMPTS
+            && $now->lt($maxAllowedDueAt);
+
+        return [
+            'can_request' => $canRequest,
+            'attempts_used' => $attemptsUsed,
+            'max_attempts' => TaskDeadlineExtensionRequest::MAX_ATTEMPTS,
+            'min_extension_minutes' => TaskDeadlineExtensionRequest::MIN_EXTENSION_MINUTES,
+            'max_extension_minutes' => TaskDeadlineExtensionRequest::MAX_EXTENSION_MINUTES,
+            'latest_request' => $latest ? [
+                'id' => $latest->id,
+                'attempt' => (int) $latest->attempt,
+                'status' => $latest->status,
+                'reason' => $latest->reason,
+                'rejection_reason' => $latest->rejection_reason,
+                'approved_extension_minutes' => $latest->approved_extension_minutes ? (int) $latest->approved_extension_minutes : null,
+                'approved_due_at' => $latest->approved_due_at?->toIso8601String(),
+                'original_due_at' => $latest->original_due_at?->toIso8601String(),
+                'error_reference_id' => $latest->error_reference_id,
+                'created_at' => $latest->created_at?->toIso8601String(),
+                'reviewed_at' => $latest->reviewed_at?->toIso8601String(),
+            ] : null,
         ];
     }
 
@@ -182,5 +253,10 @@ class Task extends Model
     public function evidences()
     {
         return $this->hasMany(TaskEvidence::class);
+    }
+
+    public function deadlineExtensionRequests()
+    {
+        return $this->hasMany(TaskDeadlineExtensionRequest::class);
     }
 }

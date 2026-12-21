@@ -123,7 +123,13 @@ class TaskController extends Controller
             });
         }
 
-        $tasks = $query->with(['evidences', 'workStation', 'assignmentBatch', 'taskDefinition.taskArea'])
+        $relations = ['evidences', 'workStation', 'assignmentBatch', 'taskDefinition.taskArea'];
+        if (!$this->isManagerTaskEndpoint()) {
+            $relations[] = 'deadlineExtensionRequests';
+            $relations[] = 'createdBy:username,is_back_office';
+        }
+
+        $tasks = $query->with($relations)
             ->orderBy('due_at', 'asc')
             ->get()
             ->unique(function (Task $task) {
@@ -490,7 +496,13 @@ class TaskController extends Controller
             ]
         );
 
-        return response()->json($task->load(['evidences', 'workStation', 'assignmentBatch', 'taskDefinition.taskArea']));
+        $relations = ['evidences', 'workStation', 'assignmentBatch', 'taskDefinition.taskArea'];
+        if (!$this->isManagerTaskEndpoint()) {
+            $relations[] = 'deadlineExtensionRequests';
+            $relations[] = 'createdBy:username,is_back_office';
+        }
+
+        return response()->json($task->load($relations));
     }
 
     public function updateBatch(Request $request, $id)
@@ -1216,7 +1228,13 @@ class TaskController extends Controller
             }
         }
 
-        return response()->json($task->load('evidences'));
+        $relations = ['evidences'];
+        if (!$this->isManagerTaskEndpoint()) {
+            $relations[] = 'deadlineExtensionRequests';
+            $relations[] = 'createdBy:username,is_back_office';
+        }
+
+        return response()->json($task->load($relations));
     }
 
     private function uploadRevisionEvidence(Request $request, Task $task, User $authUser)
@@ -1391,7 +1409,13 @@ class TaskController extends Controller
             );
         }
 
-        return response()->json($task->load('evidences'));
+        $relations = ['evidences'];
+        if (!$this->isManagerTaskEndpoint()) {
+            $relations[] = 'deadlineExtensionRequests';
+            $relations[] = 'createdBy:username,is_back_office';
+        }
+
+        return response()->json($task->load($relations));
     }
 
     public function readGuide(Request $request)
