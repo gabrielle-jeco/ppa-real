@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Download, FileSpreadsheet } from 'lucide-react';
+import { Download, FileSpreadsheet, Maximize2 } from 'lucide-react';
 import { downloadAssignmentFile, taskHeaders } from '../utils/managerAssignments';
 import type { AssignmentEvidence } from '../utils/managerAssignments';
+import EvidenceLightboxModal from './EvidenceLightboxModal';
 
 const MAX_CACHED_BLOBS = 40;
 const evidenceBlobCache = new Map<string, string>();
@@ -51,11 +52,17 @@ export default function TaskEvidenceAttachment({
     evidence,
     mobile = false,
     presentation = 'attachment',
+    rotation = 0,
+    lightboxOpen,
+    onLightboxOpenChange,
 }: {
     taskId: number;
     evidence: AssignmentEvidence;
     mobile?: boolean;
     presentation?: 'attachment' | 'thumbnail' | 'preview' | 'desktop-preview';
+    rotation?: number;
+    lightboxOpen?: boolean;
+    onLightboxOpenChange?: (open: boolean) => void;
 }) {
     const url = `/api/manager/tasks/${taskId}/evidences/${evidence.id}/download`;
     const spreadsheet = /\.xlsx$/i.test(evidence.file_path);
@@ -63,6 +70,12 @@ export default function TaskEvidenceAttachment({
     const [src, setSrc] = useState(() => (spreadsheet ? '' : evidenceBlobCache.get(cacheKey) || ''));
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
+    const [internalLightboxOpen, setInternalLightboxOpen] = useState(false);
+    const isLightboxOpen = lightboxOpen ?? internalLightboxOpen;
+    const setLightboxState = (next: boolean) => {
+        if (onLightboxOpenChange) onLightboxOpenChange(next);
+        else setInternalLightboxOpen(next);
+    };
 
     useEffect(() => {
         if (spreadsheet) return;
@@ -91,8 +104,9 @@ export default function TaskEvidenceAttachment({
     }, [cacheKey, url, spreadsheet]);
 
     if (presentation !== 'attachment') {
+        const isPreview = presentation === 'desktop-preview' || presentation === 'preview';
         return (
-            <div className={`w-full h-full flex items-center justify-center ${presentation === 'preview' ? 'bg-gray-100' : ''}`}>
+            <div className={`relative w-full h-full flex items-center justify-center group ${presentation === 'preview' ? 'bg-gray-100' : ''}`}>
                 {spreadsheet ? (
                     <div className={`flex flex-col items-center gap-2 ${mobile ? 'text-blue-600' : 'text-primary'}`}>
                         <FileSpreadsheet size={presentation === 'thumbnail' ? 24 : 56} />
@@ -123,15 +137,41 @@ export default function TaskEvidenceAttachment({
                         {error && <span role="alert" className="text-xs text-red-500">{error}</span>}
                     </div>
                 ) : src ? (
-                    <img
-                        src={src}
-                        alt={`Bukti percobaan ${evidence.attempt_no}`}
-                        className={`w-full h-full ${presentation === 'desktop-preview' ? 'object-contain' : 'object-cover'} transition-opacity duration-300`}
-                    />
+                    <>
+                        <img
+                            src={src}
+                            alt={`Bukti percobaan ${evidence.attempt_no}`}
+                            onClick={isPreview ? () => setLightboxState(true) : undefined}
+                            style={presentation === 'preview' && rotation ? { transform: `rotate(${rotation}deg)` } : undefined}
+                            className={`w-full h-full ${isPreview ? 'object-contain cursor-zoom-in transition-transform duration-200' : 'object-cover transition-opacity duration-300'}`}
+                        />
+                        {presentation === 'desktop-preview' && (
+                            <button
+                                type="button"
+                                aria-label="Perbesar foto"
+                                title="Perbesar foto"
+                                onClick={(event) => {
+                                    event.stopPropagation();
+                                    setLightboxState(true);
+                                }}
+                                className="absolute top-3 right-3 bg-black/45 hover:bg-black/65 text-white p-2 rounded-full transition opacity-80 group-hover:opacity-100"
+                            >
+                                <Maximize2 size={16} />
+                            </button>
+                        )}
+                    </>
                 ) : (
                     <span role={error ? 'alert' : 'status'} className="px-2 text-center text-xs text-gray-400">
                         {error || 'Memuat foto...'}
                     </span>
+                )}
+                {isPreview && !spreadsheet && (
+                    <EvidenceLightboxModal
+                        src={isLightboxOpen && src ? src : null}
+                        alt={`Bukti percobaan ${evidence.attempt_no}`}
+                        initialRotation={rotation ?? 0}
+                        onClose={() => setLightboxState(false)}
+                    />
                 )}
             </div>
         );

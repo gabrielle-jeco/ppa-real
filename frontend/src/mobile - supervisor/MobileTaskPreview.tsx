@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Calendar, User, ChevronLeft, ChevronRight } from 'lucide-react';
+import { X, Calendar, User, ChevronLeft, ChevronRight, Maximize2, RotateCw } from 'lucide-react';
 import TaskStartStatus from '../general/TaskStartStatus';
+import EvidenceLightboxModal from '../general/EvidenceLightboxModal';
 import { formatTaskTitleWithArea } from '../utils/taskDisplay';
 
 interface MobileTaskPreviewProps {
@@ -20,17 +21,32 @@ interface MobileTaskPreviewProps {
 export default function MobileTaskPreview({ task, isOpen, onClose, activeTab, onTabChange, initialIndex = 0, showHistoryLabel = false, readOnly = false }: MobileTaskPreviewProps) {
     const [animateIn, setAnimateIn] = useState(false);
     const [selectedIndex, setSelectedIndex] = useState(0);
+    const [rotation, setRotation] = useState(0);
+    const [lightboxOpen, setLightboxOpen] = useState(false);
 
     useEffect(() => {
         const frame = window.requestAnimationFrame(() => {
             setAnimateIn(isOpen);
-            if (isOpen) setSelectedIndex(initialIndex);
+            if (isOpen) {
+                setSelectedIndex(initialIndex);
+                setRotation(0);
+            } else {
+                setLightboxOpen(false);
+            }
         });
 
         return () => window.cancelAnimationFrame(frame);
     }, [isOpen, initialIndex]);
 
+    useEffect(() => {
+        const frame = window.requestAnimationFrame(() => {
+            setRotation(0);
+        });
+        return () => window.cancelAnimationFrame(frame);
+    }, [activeTab, selectedIndex]);
+
     const handleClose = () => {
+        setLightboxOpen(false);
         setAnimateIn(false);
         setTimeout(onClose, 300);
     };
@@ -61,7 +77,9 @@ export default function MobileTaskPreview({ task, isOpen, onClose, activeTab, on
                         <img
                             src={currentImage}
                             alt={activeTab}
-                            className="w-full h-full object-cover transition-opacity duration-300"
+                            onClick={() => setLightboxOpen(true)}
+                            className="w-full h-full object-contain transition-transform duration-200 cursor-zoom-in"
+                            style={{ transform: `rotate(${rotation}deg)` }}
                         />
                     ) : (
                         <div className="absolute inset-0 flex flex-col items-center justify-center text-gray-400 bg-gray-50">
@@ -82,15 +100,39 @@ export default function MobileTaskPreview({ task, isOpen, onClose, activeTab, on
                             <X size={20} />
                         </button>
 
-                        {showHistoryLabel ? (
-                            <span className="bg-blue-600/90 backdrop-blur-md text-white text-[10px] font-bold px-3 py-1.5 rounded-full shadow-lg">
-                                RIWAYAT
-                            </span>
-                        ) : (
-                            <span className={`px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider text-white shadow-md backdrop-blur-md ${readOnly ? 'bg-gray-500/80' : 'bg-blue-500/80'}`}>
-                                {readOnly ? 'BACA SAJA' : 'TINJAU'}
-                            </span>
-                        )}
+                        <div className="flex items-center gap-2">
+                            {currentImage && (
+                                <>
+                                    <button
+                                        type="button"
+                                        aria-label="Putar foto 90 derajat"
+                                        title="Putar foto 90°"
+                                        onClick={() => setRotation((prev) => (prev + 90) % 360)}
+                                        className="bg-black/30 hover:bg-black/50 backdrop-blur-md text-white p-2 rounded-full transition shadow-sm"
+                                    >
+                                        <RotateCw size={16} />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        aria-label="Perbesar foto"
+                                        title="Perbesar foto"
+                                        onClick={() => setLightboxOpen(true)}
+                                        className="bg-black/30 hover:bg-black/50 backdrop-blur-md text-white p-2 rounded-full transition shadow-sm"
+                                    >
+                                        <Maximize2 size={16} />
+                                    </button>
+                                </>
+                            )}
+                            {showHistoryLabel ? (
+                                <span className="bg-blue-600/90 backdrop-blur-md text-white text-[10px] font-bold px-3 py-1.5 rounded-full shadow-lg">
+                                    RIWAYAT
+                                </span>
+                            ) : (
+                                <span className={`px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider text-white shadow-md backdrop-blur-md ${readOnly ? 'bg-gray-500/80' : 'bg-blue-500/80'}`}>
+                                    {readOnly ? 'BACA SAJA' : 'TINJAU'}
+                                </span>
+                            )}
+                        </div>
                     </div>
 
                     {/* Navigation Arrows for Multiple Images within Tab */}
@@ -173,6 +215,12 @@ export default function MobileTaskPreview({ task, isOpen, onClose, activeTab, on
                     )}
                 </div>
             </div>
+            <EvidenceLightboxModal
+                src={lightboxOpen ? currentImage : null}
+                alt={activeTab}
+                initialRotation={rotation}
+                onClose={() => setLightboxOpen(false)}
+            />
         </div>,
         document.body
     );

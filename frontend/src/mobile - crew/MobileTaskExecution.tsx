@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Camera, Clock3, X, Image as ImageIcon } from 'lucide-react';
 import MobileEvidenceListModal from './MobileEvidenceListModal';
-import MobileCrewTaskPreview from './MobileCrewTaskPreview';
+import MobileCrewTaskPreview, { type MobileEvidencePreviewControls } from './MobileCrewTaskPreview';
 import MobileActionModal from '../general/MobileActionModal';
 import MobileCameraCapture from '../general/MobileCameraCapture';
 import TaskDeadlineExtensionRequestModal, { type DeadlineExtensionErrorContext } from '../general/TaskDeadlineExtensionRequestModal';
@@ -20,7 +20,7 @@ interface MobileTaskExecutionProps {
     readOnly?: boolean;
     resultOnly?: boolean;
     renderEvidenceThumbnail?: (evidence: any) => React.ReactNode;
-    renderEvidencePreview?: (evidence: any) => React.ReactNode;
+    renderEvidencePreview?: (evidence: any, controls?: MobileEvidencePreviewControls) => React.ReactNode;
     onDownloadEvidence?: (evidence: any) => void;
 
 }
