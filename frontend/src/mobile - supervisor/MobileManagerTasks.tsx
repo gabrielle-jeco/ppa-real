@@ -50,7 +50,17 @@ export default function MobileManagerTasks({ supervisor, onBack }: Props) {
         {task&&<MobileTaskExecution key={task.id} task={{...task,task_id:task.id,evidences:task.evidences.map(evidence=>({...evidence,type:'after'}))}}
             resultOnly onClose={closeTask} onUpload={upload}
             renderEvidenceThumbnail={evidence=><TaskEvidenceAttachment taskId={task.id} evidence={evidence} mobile presentation="thumbnail"/>}
-            renderEvidencePreview={evidence=><TaskEvidenceAttachment taskId={task.id} evidence={evidence} mobile presentation="preview"/>}
+            renderEvidencePreview={(evidence, controls) => (
+                <TaskEvidenceAttachment
+                    taskId={task.id}
+                    evidence={evidence}
+                    mobile
+                    presentation="preview"
+                    rotation={controls?.rotation}
+                    lightboxOpen={controls?.lightboxOpen}
+                    onLightboxOpenChange={(open) => (open ? controls?.onOpenLightbox() : controls?.onCloseLightbox())}
+                />
+            )}
             onDownloadEvidence={download}/>}
     </>;
 }

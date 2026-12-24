@@ -1,7 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { X, Calendar, User, ChevronLeft, ChevronRight } from 'lucide-react';
+import { X, Calendar, User, ChevronLeft, ChevronRight, Maximize2, RotateCw } from 'lucide-react';
 import TaskStartStatus from '../general/TaskStartStatus';
+import EvidenceLightboxModal from '../general/EvidenceLightboxModal';
 import { formatTaskTitleWithArea } from '../utils/taskDisplay';
+
+export interface MobileEvidencePreviewControls {
+    rotation: number;
+    lightboxOpen: boolean;
+    onOpenLightbox: () => void;
+    onCloseLightbox: () => void;
+}
 
 interface MobileCrewTaskPreviewProps {
     task: any;
@@ -13,7 +21,7 @@ interface MobileCrewTaskPreviewProps {
     onDelete?: (evidenceId: number) => void;
     readOnly?: boolean;
     resultOnly?: boolean;
-    renderEvidence?: (evidence: any) => React.ReactNode;
+    renderEvidence?: (evidence: any, controls?: MobileEvidencePreviewControls) => React.ReactNode;
     onDownloadEvidence?: (evidence: any) => void;
 }
 
@@ -31,17 +39,32 @@ export default function MobileCrewTaskPreview({
 }: MobileCrewTaskPreviewProps) {
     const [animateIn, setAnimateIn] = useState(false);
     const [selectedIndex, setSelectedIndex] = useState(0);
+    const [rotation, setRotation] = useState(0);
+    const [lightboxOpen, setLightboxOpen] = useState(false);
 
     useEffect(() => {
         const frame = window.requestAnimationFrame(() => {
             setAnimateIn(isOpen);
-            if (isOpen) setSelectedIndex(initialIndex);
+            if (isOpen) {
+                setSelectedIndex(initialIndex);
+                setRotation(0);
+            } else {
+                setLightboxOpen(false);
+            }
         });
 
         return () => window.cancelAnimationFrame(frame);
     }, [isOpen, initialIndex]);
 
+    useEffect(() => {
+        const frame = window.requestAnimationFrame(() => {
+            setRotation(0);
+        });
+        return () => window.cancelAnimationFrame(frame);
+    }, [activeTab, selectedIndex]);
+
     const handleClose = () => {
+        setLightboxOpen(false);
         setAnimateIn(false);
         setTimeout(onClose, 300);
     };
@@ -57,14 +80,26 @@ export default function MobileCrewTaskPreview({
     const safeIndex = selectedIndex >= currentEvidences.length ? Math.max(0, currentEvidences.length - 1) : selectedIndex;
     const currentEvidence = currentEvidences[safeIndex];
     const currentImage = currentEvidence ? getFullUrl(currentEvidence.file_path) : null;
+    const isImageFile = Boolean(currentEvidence?.file_path) && !/\.xlsx$/i.test(currentEvidence?.file_path || '');
 
     return (
         <div role="dialog" aria-modal="true" aria-label="Preview Bukti" className={`fixed inset-0 z-[10000] flex items-center justify-center p-4 transition-colors duration-300 ${animateIn ? 'bg-black/90 backdrop-blur-sm' : 'bg-black/0 pointer-events-none'}`}>
             <div className={`bg-white w-full max-w-sm rounded-[30px] overflow-hidden shadow-2xl relative transition-all duration-300 ease-out transform ${animateIn ? 'scale-100 opacity-100 translate-y-0' : 'scale-95 opacity-0 translate-y-5'}`}>
                 {/* Header Image Area */}
                 <div className="relative w-full aspect-[3/4] bg-gray-900 group">
-                    {renderEvidence&&currentEvidence?renderEvidence(currentEvidence):currentImage ? (
-                        <img src={currentImage} alt={activeTab} className="w-full h-full object-cover transition-opacity duration-300" />
+                    {renderEvidence&&currentEvidence?renderEvidence(currentEvidence, {
+                        rotation,
+                        lightboxOpen,
+                        onOpenLightbox: () => setLightboxOpen(true),
+                        onCloseLightbox: () => setLightboxOpen(false),
+                    }):currentImage ? (
+                        <img
+                            src={currentImage}
+                            alt={activeTab}
+                            onClick={isImageFile ? () => setLightboxOpen(true) : undefined}
+                            className={`w-full h-full object-contain transition-transform duration-200 ${isImageFile ? 'cursor-zoom-in' : ''}`}
+                            style={{ transform: `rotate(${rotation}deg)` }}
+                        />
                     ) : (
                         <div className="absolute inset-0 flex flex-col items-center justify-center text-gray-500 bg-gray-100">
                             <span className="text-4xl mb-4">📷</span>
@@ -80,9 +115,33 @@ export default function MobileCrewTaskPreview({
                         <button aria-label="Tutup preview bukti" onClick={handleClose} className="bg-black/20 hover:bg-black/40 backdrop-blur-md text-white p-2 rounded-full transition">
                             <X size={20} />
                         </button>
-                        <span className={`px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider text-white shadow-lg backdrop-blur-md ${readOnly ? 'bg-gray-500/80' : (task.status === 'approved' ? 'bg-green-500/80' : 'bg-blue-500/80')}`}>
-                            {readOnly ? 'BACA SAJA' : (task.status === 'approved' ? 'DISETUJUI' : task.status)}
-                        </span>
+                        <div className="flex items-center gap-2">
+                            {isImageFile && (
+                                <>
+                                    <button
+                                        type="button"
+                                        aria-label="Putar foto 90 derajat"
+                                        title="Putar foto 90°"
+                                        onClick={() => setRotation((prev) => (prev + 90) % 360)}
+                                        className="bg-black/30 hover:bg-black/50 backdrop-blur-md text-white p-2 rounded-full transition shadow-sm"
+                                    >
+                                        <RotateCw size={16} />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        aria-label="Perbesar foto"
+                                        title="Perbesar foto"
+                                        onClick={() => setLightboxOpen(true)}
+                                        className="bg-black/30 hover:bg-black/50 backdrop-blur-md text-white p-2 rounded-full transition shadow-sm"
+                                    >
+                                        <Maximize2 size={16} />
+                                    </button>
+                                </>
+                            )}
+                            <span className={`px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider text-white shadow-lg backdrop-blur-md ${readOnly ? 'bg-gray-500/80' : (task.status === 'approved' ? 'bg-green-500/80' : 'bg-blue-500/80')}`}>
+                                {readOnly ? 'BACA SAJA' : (task.status === 'approved' ? 'DISETUJUI' : task.status)}
+                            </span>
+                        </div>
                     </div>
 
                     {/* Navigation Arrows for Multiple Images within Tab */}
@@ -162,6 +221,14 @@ export default function MobileCrewTaskPreview({
                     )}
                 </div>
             </div>
+            {!renderEvidence && (
+                <EvidenceLightboxModal
+                    src={lightboxOpen && isImageFile ? currentImage : null}
+                    alt={activeTab}
+                    initialRotation={rotation}
+                    onClose={() => setLightboxOpen(false)}
+                />
+            )}
         </div>
     );
 }

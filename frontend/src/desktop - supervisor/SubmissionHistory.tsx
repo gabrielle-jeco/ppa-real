@@ -1,6 +1,7 @@
-import React from 'react';
-import { X } from 'lucide-react';
+import React, { useState } from 'react';
+import { Maximize2, X } from 'lucide-react';
 import TaskStartStatus from '../general/TaskStartStatus';
+import EvidenceLightboxModal from '../general/EvidenceLightboxModal';
 import { formatTaskTitleWithArea } from '../utils/taskDisplay';
 
 interface SubmissionHistoryProps {
@@ -9,6 +10,8 @@ interface SubmissionHistoryProps {
 }
 
 export default function SubmissionHistory({ task, onClose }: SubmissionHistoryProps) {
+    const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+
     if (!task) return null;
 
     const getFullUrl = (url?: string | null) => {
@@ -49,9 +52,20 @@ export default function SubmissionHistory({ task, onClose }: SubmissionHistoryPr
                         {beforeEvidences.length > 0 ? (
                             beforeEvidences.map((evidence: any, index: number) => (
                                 <div key={evidence.id || index} className="bg-white p-3 rounded-xl border border-gray-100 flex items-center gap-3 hover:shadow-md transition">
-                                    <div className="w-12 h-12 bg-gray-100 rounded-lg flex-shrink-0 overflow-hidden">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const url = getFullUrl(evidence.file_path);
+                                            if (url) setLightboxSrc(url);
+                                        }}
+                                        className="group relative w-12 h-12 bg-gray-100 rounded-lg flex-shrink-0 overflow-hidden cursor-zoom-in focus:outline-none focus:ring-2 focus:ring-primary"
+                                        aria-label="Perbesar foto bukti"
+                                    >
                                         <img src={getFullUrl(evidence.file_path)!} alt="Sebelum" className="w-full h-full object-cover" />
-                                    </div>
+                                        <span className="absolute inset-0 flex items-center justify-center bg-black/0 text-white opacity-0 transition group-hover:bg-black/35 group-hover:opacity-100">
+                                            <Maximize2 size={14} />
+                                        </span>
+                                    </button>
                                     <div className="flex-1 min-w-0">
                                         <p className="text-xs font-medium text-gray-700 truncate">Bukti Sebelum {beforeEvidences.length > 1 ? `#${index + 1}` : ''}</p>
                                         <p className="text-[10px] text-gray-400">{new Date(evidence.created_at || task.updated_at).toLocaleString()}</p>
@@ -75,9 +89,20 @@ export default function SubmissionHistory({ task, onClose }: SubmissionHistoryPr
                             afterEvidences.map((evidence: any, index: number) => (
                                 <div key={evidence.id || index} className="rounded-xl border border-gray-100 bg-white p-3 hover:shadow-md transition">
                                     <div className="flex items-center gap-3">
-                                        <div className="w-12 h-12 bg-gray-100 rounded-lg flex-shrink-0 overflow-hidden">
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                const url = getFullUrl(evidence.file_path);
+                                                if (url) setLightboxSrc(url);
+                                            }}
+                                            className="group relative w-12 h-12 bg-gray-100 rounded-lg flex-shrink-0 overflow-hidden cursor-zoom-in focus:outline-none focus:ring-2 focus:ring-primary"
+                                            aria-label="Perbesar foto bukti"
+                                        >
                                             <img src={getFullUrl(evidence.file_path)!} alt="Sesudah" className="w-full h-full object-cover" />
-                                        </div>
+                                            <span className="absolute inset-0 flex items-center justify-center bg-black/0 text-white opacity-0 transition group-hover:bg-black/35 group-hover:opacity-100">
+                                                <Maximize2 size={14} />
+                                            </span>
+                                        </button>
                                         <div className="flex-1 min-w-0">
                                             <div className="flex items-center justify-between gap-2">
                                                 <p className="text-xs font-medium text-gray-700 truncate">Bukti Sesudah {evidence.attempt_no ? `Attempt ${evidence.attempt_no}` : afterEvidences.length > 1 ? `#${index + 1}` : ''}</p>
@@ -99,6 +124,11 @@ export default function SubmissionHistory({ task, onClose }: SubmissionHistoryPr
                     </div>
                 </div>
             </div>
+            <EvidenceLightboxModal
+                src={lightboxSrc}
+                alt="Riwayat bukti"
+                onClose={() => setLightboxSrc(null)}
+            />
         </div>
     );
 }

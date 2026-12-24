@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { X, ChevronLeft, ChevronRight } from 'lucide-react';
+import { X, ChevronLeft, ChevronRight, Maximize2 } from 'lucide-react';
+import EvidenceLightboxModal from './EvidenceLightboxModal';
 import TaskStartStatus from './TaskStartStatus';
 import { formatTaskTitleWithArea } from '../utils/taskDisplay';
 
@@ -16,6 +17,7 @@ interface TaskPreviewProps {
 export default function TaskPreview({ task, onClose, resultOnly = false, renderEvidence, renderThumbnail }: TaskPreviewProps) {
     const [activeTab, setActiveTab] = useState<'before' | 'after'>(resultOnly ? 'after' : 'before');
     const [selectedIndex, setSelectedIndex] = useState(0);
+    const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
 
     if (!task) return null;
 
@@ -61,7 +63,26 @@ export default function TaskPreview({ task, onClose, resultOnly = false, renderE
             {/* Main Preview (Gray Box) */}
             <div className="flex-1 bg-gray-200 rounded-2xl mb-4 flex items-center justify-center relative overflow-hidden shadow-inner group">
                 {renderEvidence && currentEvidence ? renderEvidence(currentEvidence) : currentImage ? (
-                    <img src={currentImage} alt="Bukti" className="w-full h-full object-contain" />
+                    <>
+                        <img
+                            src={currentImage}
+                            alt="Bukti"
+                            onClick={() => setLightboxSrc(currentImage)}
+                            className="w-full h-full object-contain cursor-zoom-in"
+                        />
+                        <button
+                            type="button"
+                            aria-label="Perbesar foto"
+                            title="Perbesar foto"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setLightboxSrc(currentImage);
+                            }}
+                            className="absolute top-3 right-3 bg-black/45 hover:bg-black/65 text-white p-2 rounded-full transition opacity-80 group-hover:opacity-100"
+                        >
+                            <Maximize2 size={16} />
+                        </button>
+                    </>
                 ) : (
                     <div className="flex flex-col items-center justify-center text-gray-400 text-sm">
                         <span className="text-4xl mb-2">📷</span>
@@ -110,6 +131,11 @@ export default function TaskPreview({ task, onClose, resultOnly = false, renderE
             )}
 
             <div className="min-h-[52px]"></div>
+            <EvidenceLightboxModal
+                src={lightboxSrc}
+                alt="Bukti tugas"
+                onClose={() => setLightboxSrc(null)}
+            />
         </div>
     );
 }
