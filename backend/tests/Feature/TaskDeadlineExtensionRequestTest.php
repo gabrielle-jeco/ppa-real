@@ -112,7 +112,6 @@ class TaskDeadlineExtensionRequestTest extends TestCase
             $table->unsignedBigInteger('task_definition_id')->nullable();
             $table->unsignedBigInteger('assignment_batch_id')->nullable();
             $table->string('assignment_type')->nullable();
-            $table->string('task_context')->nullable()->default('crew');
             $table->string('title')->nullable();
             $table->text('description')->nullable();
             $table->dateTime('start_at')->nullable();
