@@ -199,9 +199,6 @@ class TaskDeadlineExtensionRequestController extends Controller
 
         $scopedQuery = TaskDeadlineExtensionRequest::query()
             ->whereHas('task', function ($taskQuery) use ($supervisor, $backupPairs, $permanentCrewIds) {
-                $taskQuery->where(function ($ctx) {
-                    $ctx->whereNull('task_context')->orWhere('task_context', '!=', 'manager_supervisor');
-                });
                 $this->taskAccess->constrainReviewableTasks($taskQuery, $supervisor, $backupPairs, $permanentCrewIds);
             });
 
